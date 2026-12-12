@@ -33,6 +33,7 @@ export interface AppSettings {
   geminiModel: GeminiModel;
   maxPerHour: number;
   theme: AppTheme;
+  autoSubmitActions: boolean;
 }
 
 export type GiveawayTaskType =
@@ -109,6 +110,8 @@ export interface BackupPayload {
   exportedAt: string;
   friends: FriendAccount[];
   profile: UserProfile;
-  settings: Pick<AppSettings, 'maxPerHour' | 'theme' | 'geminiModel'>;
+  settings: Pick<AppSettings, 'maxPerHour' | 'theme' | 'geminiModel'> & {
+    autoSubmitActions?: boolean;
+  };
   history: ParticipationEntry[];
 }

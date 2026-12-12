@@ -90,6 +90,7 @@ public final class OverlayLogic {
         public String label;
         public String detail;
         public boolean optional;
+        public List<String> targetHandles = new ArrayList<>();
         public boolean completed;
     }
 

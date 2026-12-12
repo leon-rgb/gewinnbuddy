@@ -26,6 +26,8 @@ import {
   copyToClipboard,
   getNativeOverlayStatus,
   isNativeAndroid,
+  openNativeAppDetailsSettings,
+  requestNativeAccessibilityPermission,
   requestNativeOverlayPermission,
   startNativeOverlayAssist,
   stopNativeOverlayAssist,
@@ -67,6 +69,7 @@ export function App() {
     supported: isNativeAndroid(),
     canDrawOverlays: false,
     isRunning: false,
+    accessibilityEnabled: false,
   }));
 
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -324,6 +327,20 @@ export function App() {
     setOverlayStatus(status);
   };
 
+  const handleRequestAccessibilityPermission = async () => {
+    await requestNativeAccessibilityPermission();
+    const status = await getNativeOverlayStatus();
+    setOverlayStatus(status);
+  };
+
+  const handleOpenAppDetailsSettings = async () => {
+    await openNativeAppDetailsSettings();
+  };
+
+  const handleToggleAutoSubmitActions = (next: boolean) => {
+    updateSettings({ ...settings, autoSubmitActions: next });
+  };
+
   const handleStartOverlay = async () => {
     await syncNativeOverlayState({ settings, profile, friends, history });
     const res = await startNativeOverlayAssist();
@@ -424,6 +441,7 @@ export function App() {
       maxPerHour: backup.settings?.maxPerHour ?? settings.maxPerHour,
       theme: backup.settings?.theme ?? settings.theme,
       geminiModel: backup.settings?.geminiModel ?? settings.geminiModel,
+      autoSubmitActions: backup.settings?.autoSubmitActions ?? settings.autoSubmitActions,
     });
     setHistory(backup.history);
     saveHistory(backup.history);
@@ -499,7 +517,10 @@ export function App() {
             onHasSavedChange={setHasSavedCurrent}
             onRunAnalysis={runAnalysis}
             onRecordParticipation={handleRecordParticipation}
+            onToggleAutoSubmitActions={handleToggleAutoSubmitActions}
             onRequestOverlayPermission={handleRequestOverlayPermission}
+            onRequestAccessibilityPermission={handleRequestAccessibilityPermission}
+            onOpenAppDetailsSettings={handleOpenAppDetailsSettings}
             onStartOverlay={handleStartOverlay}
             onStopOverlay={handleStopOverlay}
             onBrowserScreenScan={handleBrowserScreenScan}

@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -22,6 +23,7 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -108,6 +110,8 @@ public class OverlayAssistService extends Service {
     private final List<String> capturedFrames = new ArrayList<>();
     private volatile String lastFrameJpegBase64;
     private volatile boolean isScanning = false;
+    private volatile boolean isExecutingTask = false;
+    private String executingLabel = "";
 
     // Current overlay analysis state
     private OverlayLogic.OverlayAnalysis currentAnalysis;
@@ -424,7 +428,9 @@ public class OverlayAssistService extends Service {
 
                     case MotionEvent.ACTION_UP:
                         if (!moved) {
-                            scanCurrentScreen(false);
+                            if (!isScanning && !isExecutingTask) {
+                                scanCurrentScreen(false);
+                            }
                         } else if (bubbleContainer != null) {
                             int w = bubbleContainer.getWidth();
                             int mid = bubbleParams.x + w / 2;
@@ -446,8 +452,31 @@ public class OverlayAssistService extends Service {
         });
     }
 
+    private void setBubbleTouchable(boolean touchable) {
+        if (bubbleContainer == null || bubbleParams == null || windowManager == null) return;
+        if (touchable) {
+            bubbleParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        } else {
+            bubbleParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        }
+        try {
+            windowManager.updateViewLayout(bubbleContainer, bubbleParams);
+        } catch (Exception ignored) {
+            // Ignore detached view race
+        }
+    }
+
     private void refreshBubbleLabel() {
         if (scanPillView == null) return;
+        if (isExecutingTask) {
+            scanPillView.setText(
+                executingLabel != null && !executingLabel.isEmpty() ? executingLabel : "⚡ Führe aus..."
+            );
+            if (reopenPillView != null) {
+                reopenPillView.setVisibility(View.GONE);
+            }
+            return;
+        }
         if (isScanning) {
             scanPillView.setText("⏳ Prüfe...");
             return;
@@ -955,11 +984,35 @@ public class OverlayAssistService extends Service {
 
         // Tasks checklist
         if (!currentAnalysis.tasks.isEmpty()) {
+            final boolean a11yConnected = InstagramActionAccessibilityService.isConnected();
+            final boolean autoSubmit = OverlaySyncStore.getAutoSubmitActions(this);
+
+            if (!a11yConnected) {
+                TextView a11yBanner = makeBanner(
+                    "⚡ 1-Tap-Ausführung aktivieren (Bedienungshilfe)",
+                    COL_WARNING_BG,
+                    COL_WARNING
+                );
+                LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+                abLp.bottomMargin = dp(8);
+                a11yBanner.setLayoutParams(abLp);
+                a11yBanner.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openAccessibilitySettings();
+                    }
+                });
+                body.addView(a11yBanner);
+            }
+
             for (final OverlayLogic.TaskItem task : currentAnalysis.tasks) {
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(10), dp(7), dp(10), dp(7));
+                row.setPadding(dp(4), dp(4), dp(8), dp(4));
                 row.setBackground(makeRoundedBg(COL_BG_SUBTLE, COL_BORDER, dp(1), dp(10)));
                 LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -968,49 +1021,96 @@ public class OverlayAssistService extends Service {
                 rowLp.bottomMargin = dp(5);
                 row.setLayoutParams(rowLp);
 
-                String prefix = task.completed ? "☑ " : "☐ ";
-                String labelText = prefix + task.label + (task.optional ? " (Extralos)" : "");
-                TextView taskTv = makeText(
-                    labelText,
-                    12.5f,
-                    task.completed ? COL_TEXT_SECONDARY : COL_TEXT_PRIMARY,
-                    !task.completed
+                TextView checkTv = makeText(
+                    task.completed ? "☑" : "☐",
+                    16f,
+                    task.completed ? COL_SUCCESS : COL_TEXT_PRIMARY,
+                    true
                 );
-                taskTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                row.addView(taskTv);
-
-                if (("follow".equals(task.type) || "story".equals(task.type)) &&
-                    currentAnalysis.organizerHandle != null &&
-                    !currentAnalysis.organizerHandle.isEmpty()) {
-                    TextView copyOrg = makeSmallButton(currentAnalysis.organizerHandle, COL_BG_INPUT, COL_TEXT_PRIMARY);
-                    copyOrg.setOnClickListener(new View.OnClickListener() {
-                        @Override
-                        public void onClick(View v) {
-                            copyTextToClipboard("Accountname", currentAnalysis.organizerHandle);
-                            Toast.makeText(OverlayAssistService.this, currentAnalysis.organizerHandle + " kopiert", Toast.LENGTH_SHORT).show();
-                        }
-                    });
-                    row.addView(copyOrg);
-                } else if ("dm_share".equals(task.type) && !selectedDmFriends.isEmpty()) {
-                    final String dmHandle = selectedDmFriends.get(0).handle;
-                    TextView copyDm = makeSmallButton("DM " + dmHandle, COL_BG_INPUT, COL_TEXT_PRIMARY);
-                    copyDm.setOnClickListener(new View.OnClickListener() {
-                        @Override
-                        public void onClick(View v) {
-                            copyTextToClipboard("DM Freund", dmHandle.replaceFirst("^@", ""));
-                            Toast.makeText(OverlayAssistService.this, dmHandle + " für DM kopiert", Toast.LENGTH_SHORT).show();
-                        }
-                    });
-                    row.addView(copyDm);
-                }
-
-                row.setOnClickListener(new View.OnClickListener() {
+                checkTv.setPadding(dp(8), dp(6), dp(8), dp(6));
+                checkTv.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         task.completed = !task.completed;
                         rebuildPanelContent();
                     }
                 });
+                row.addView(checkTv);
+
+                LinearLayout labelCol = new LinearLayout(this);
+                labelCol.setOrientation(LinearLayout.VERTICAL);
+                labelCol.setPadding(dp(2), dp(4), dp(6), dp(4));
+                labelCol.setLayoutParams(
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                );
+
+                String labelText = task.label + (task.optional ? " (Extralos)" : "");
+                TextView taskTv = makeText(
+                    labelText,
+                    12.5f,
+                    task.completed ? COL_TEXT_SECONDARY : COL_TEXT_PRIMARY,
+                    !task.completed
+                );
+                labelCol.addView(taskTv);
+
+                String subTarget = "";
+                if ("follow".equals(task.type)) {
+                    List<String> targets = InstagramNodeMatcher.extractTargetHandlesForFollow(
+                        task,
+                        currentAnalysis
+                    );
+                    if (!targets.isEmpty()) {
+                        subTarget = TextUtils.join(", ", targets);
+                    }
+                } else if ("dm_share".equals(task.type) && !selectedDmFriends.isEmpty()) {
+                    List<String> dmList = new ArrayList<>();
+                    for (OverlayLogic.FriendItem f : selectedDmFriends) {
+                        dmList.add(f.handle);
+                    }
+                    subTarget = TextUtils.join(", ", dmList);
+                }
+                if (!subTarget.isEmpty()) {
+                    TextView subTv = makeText(subTarget, 11f, COL_TEXT_SECONDARY, false);
+                    subTv.setPadding(0, dp(1), 0, 0);
+                    labelCol.addView(subTv);
+                }
+
+                final String actionLabel = getActionButtonLabel(task.type, autoSubmit);
+                View.OnClickListener rowActionClick = new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        triggerTaskExecution(task);
+                    }
+                };
+                labelCol.setOnClickListener(rowActionClick);
+                row.addView(labelCol);
+
+                if (actionLabel != null) {
+                    int btnBg = (!task.completed && a11yConnected) ? COL_ACCENT : COL_BG_INPUT;
+                    int btnFg = (!task.completed && a11yConnected) ? Color.WHITE : COL_TEXT_PRIMARY;
+                    TextView actionBtn = makeSmallButton(actionLabel, btnBg, btnFg);
+                    actionBtn.setOnClickListener(rowActionClick);
+                    row.addView(actionBtn);
+                } else if (
+                    "story".equals(task.type) &&
+                    currentAnalysis.organizerHandle != null &&
+                    !currentAnalysis.organizerHandle.isEmpty()
+                ) {
+                    TextView copyOrg = makeSmallButton(currentAnalysis.organizerHandle, COL_BG_INPUT, COL_TEXT_PRIMARY);
+                    copyOrg.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            copyTextToClipboard("Accountname", currentAnalysis.organizerHandle);
+                            Toast.makeText(
+                                OverlayAssistService.this,
+                                currentAnalysis.organizerHandle + " kopiert",
+                                Toast.LENGTH_SHORT
+                            ).show();
+                        }
+                    });
+                    row.addView(copyOrg);
+                }
+
                 body.addView(row);
             }
         }
@@ -1207,6 +1307,175 @@ public class OverlayAssistService extends Service {
         startActivity(launch);
     }
 
+    private String getActionButtonLabel(String taskType, boolean autoSubmit) {
+        if ("like".equals(taskType)) return "♥ Liken";
+        if ("save".equals(taskType)) return "🔖 Speichern";
+        if ("follow".equals(taskType)) return "➕ Folgen";
+        if ("comment".equals(taskType)) return autoSubmit ? "💬 Posten" : "💬 Einfügen";
+        if ("story".equals(taskType)) return "📖 Story";
+        if ("dm_share".equals(taskType)) return "✈ Senden";
+        return null;
+    }
+
+    private String getShortProgressLabel(String taskType) {
+        if ("like".equals(taskType)) return "♥ Like...";
+        if ("save".equals(taskType)) return "🔖 Speichern...";
+        if ("follow".equals(taskType)) return "➕ Folgen...";
+        if ("comment".equals(taskType)) return "💬 Kommentar...";
+        if ("story".equals(taskType)) return "📖 Story...";
+        if ("dm_share".equals(taskType)) return "✈ DM...";
+        return "⚡ Führe aus...";
+    }
+
+    private void openAccessibilitySettings() {
+        Toast.makeText(
+            this,
+            "Aktiviere „GewinnBuddy 1-Tap-Assistent“ unter Bedienungshilfen.",
+            Toast.LENGTH_LONG
+        ).show();
+        Intent accIntent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+        accIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(accIntent);
+        } catch (Exception ignored) {
+            Intent detailsIntent = new Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + getPackageName())
+            );
+            detailsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(detailsIntent);
+        }
+    }
+
+    private void openInstagramProfileDirect(String handle) {
+        String bare = handle == null ? "" : handle.trim().replaceFirst("^@+", "");
+        if (bare.isEmpty()) return;
+        Intent viewIntent = new Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://www.instagram.com/" + Uri.encode(bare) + "/")
+        );
+        viewIntent.setPackage("com.instagram.android");
+        viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(viewIntent);
+        } catch (ActivityNotFoundException ignored) {
+            Intent browserIntent = new Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://www.instagram.com/" + Uri.encode(bare) + "/")
+            );
+            browserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(browserIntent);
+        }
+    }
+
+    private void triggerTaskExecution(final OverlayLogic.TaskItem task) {
+        if (task == null || isExecutingTask || isScanning) return;
+
+        if ("extra".equals(task.type)) {
+            task.completed = !task.completed;
+            rebuildPanelContent();
+            return;
+        }
+
+        final List<String> followTargets = "follow".equals(task.type)
+            ? InstagramNodeMatcher.extractTargetHandlesForFollow(task, currentAnalysis)
+            : Collections.<String>emptyList();
+
+        if (!InstagramActionAccessibilityService.isConnected()) {
+            if ("follow".equals(task.type) && !followTargets.isEmpty()) {
+                minimizePanel();
+                openInstagramProfileDirect(followTargets.get(0));
+                Toast.makeText(
+                    this,
+                    "Profil " + followTargets.get(0) + " geöffnet (für 1-Tap Bedienungshilfe aktivieren).",
+                    Toast.LENGTH_SHORT
+                ).show();
+                return;
+            }
+            if ("comment".equals(task.type) && !currentFinalComment.isEmpty()) {
+                copyTextToClipboard("GewinnBuddy Kommentar", currentFinalComment);
+                Toast.makeText(
+                    this,
+                    "Kommentar kopiert — Bedienungshilfe aktivieren für automatisches Einfügen!",
+                    Toast.LENGTH_SHORT
+                ).show();
+                return;
+            }
+            openAccessibilitySettings();
+            return;
+        }
+
+        final List<String> dmHandles = new ArrayList<>();
+        if (selectedDmFriends != null) {
+            for (OverlayLogic.FriendItem f : selectedDmFriends) {
+                if (f != null && f.handle != null && !f.handle.isEmpty()) {
+                    dmHandles.add(f.handle);
+                }
+            }
+        }
+
+        final String orgHandle = currentAnalysis != null ? currentAnalysis.organizerHandle : "";
+        final boolean autoSubmit = OverlaySyncStore.getAutoSubmitActions(this);
+        final InstagramActionAccessibilityService.TaskExecutionRequest request =
+            new InstagramActionAccessibilityService.TaskExecutionRequest(
+                task.type,
+                followTargets,
+                currentFinalComment,
+                dmHandles,
+                orgHandle,
+                autoSubmit
+            );
+
+        minimizePanel();
+        isExecutingTask = true;
+        executingLabel = getShortProgressLabel(task.type);
+        setBubbleTouchable(false);
+        refreshBubbleLabel();
+
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                InstagramActionAccessibilityService.executeTask(
+                    request,
+                    new InstagramActionAccessibilityService.TaskExecutionCallback() {
+                        @Override
+                        public void onProgress(String shortLabel) {
+                            executingLabel = shortLabel != null ? shortLabel : "";
+                            refreshBubbleLabel();
+                        }
+
+                        @Override
+                        public void onComplete(
+                            boolean success,
+                            boolean markCompleted,
+                            boolean reopenPanel,
+                            String message
+                        ) {
+                            isExecutingTask = false;
+                            executingLabel = "";
+                            setBubbleTouchable(true);
+                            if (markCompleted) {
+                                task.completed = true;
+                            }
+                            if (message != null && !message.isEmpty()) {
+                                Toast.makeText(
+                                    OverlayAssistService.this,
+                                    message,
+                                    Toast.LENGTH_SHORT
+                                ).show();
+                            }
+                            if (reopenPanel && currentAnalysis != null) {
+                                showOrRefreshPanel();
+                            } else {
+                                refreshBubbleLabel();
+                            }
+                        }
+                    }
+                );
+            }
+        }, 180L);
+    }
+
     private TextView buildStatusBadge() {
         if (currentError != null) {
             return makeChip("Hinweis", COL_DANGER_BG, COL_DANGER);
@@ -1313,6 +1582,8 @@ public class OverlayAssistService extends Service {
     private void cleanupInternal() {
         RUNNING.set(false);
         isScanning = false;
+        isExecutingTask = false;
+        executingLabel = "";
 
         if (bubbleContainer != null && windowManager != null) {
             try {

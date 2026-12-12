@@ -25,6 +25,7 @@ public final class OverlaySyncStore {
     private static final String KEY_HISTORY_JSON = "history_json";
     private static final String KEY_PENDING_PARTICIPATIONS = "pending_participations_json";
     private static final String KEY_PENDING_OPEN_IN_APP = "pending_open_in_app_json";
+    private static final String KEY_AUTO_SUBMIT_ACTIONS = "auto_submit_actions";
 
     private static final String DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
     private static final Set<String> DEPRECATED_MODELS = new HashSet<>(
@@ -55,6 +56,7 @@ public final class OverlaySyncStore {
         String apiKey,
         String geminiModel,
         int maxPerHour,
+        boolean autoSubmitActions,
         JSONObject profile,
         JSONArray friends,
         JSONArray history
@@ -65,6 +67,7 @@ public final class OverlaySyncStore {
             .putString(KEY_API_KEY, apiKey == null ? "" : apiKey.replaceAll("\\s+", ""))
             .putString(KEY_GEMINI_MODEL, normalizeModel(geminiModel))
             .putInt(KEY_MAX_PER_HOUR, clampedMax)
+            .putBoolean(KEY_AUTO_SUBMIT_ACTIONS, autoSubmitActions)
             .putString(KEY_PROFILE_JSON, profile != null ? profile.toString() : "{}")
             .putString(KEY_FRIENDS_JSON, friends != null ? friends.toString() : "[]")
             .putString(KEY_HISTORY_JSON, history != null ? history.toString() : "[]")
@@ -82,6 +85,10 @@ public final class OverlaySyncStore {
     public static int getMaxPerHour(Context ctx) {
         int max = prefs(ctx).getInt(KEY_MAX_PER_HOUR, 20);
         return Math.max(1, Math.min(50, max));
+    }
+
+    public static boolean getAutoSubmitActions(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_AUTO_SUBMIT_ACTIONS, true);
     }
 
     public static JSONObject getProfileJson(Context ctx) {

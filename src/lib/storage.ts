@@ -39,6 +39,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   geminiModel: DEFAULT_GEMINI_MODEL,
   maxPerHour: 20,
   theme: 'dark',
+  autoSubmitActions: true,
 };
 
 function safeRead<T>(key: string, fallback: T): T {
@@ -91,6 +92,7 @@ export function loadSettings(): AppSettings {
     ...merged,
     geminiModel,
     maxPerHour: clampedLimit,
+    autoSubmitActions: merged.autoSubmitActions ?? true,
   };
 }
 

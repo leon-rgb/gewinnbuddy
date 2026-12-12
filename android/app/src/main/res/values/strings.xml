@@ -4,4 +4,6 @@
     <string name="title_activity_main">GewinnBuddy</string>
     <string name="package_name">com.leonrgb.gewinnbuddy</string>
     <string name="custom_url_scheme">com.leonrgb.gewinnbuddy</string>
+    <string name="accessibility_service_label">GewinnBuddy 1-Tap-Assistent</string>
+    <string name="accessibility_service_description">Führt einzelne Instagram-Gewinnspiel-Aufgaben (Liken, Speichern, Folgen, Kommentar, Story &amp; DM) aus, sobald du im GewinnBuddy-Overlay bewusst auf eine Aufgabe tippst. Aktiv nur für Instagram.</string>
 </resources>

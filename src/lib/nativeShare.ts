@@ -20,6 +20,7 @@ export interface OverlayStatus {
   supported: boolean;
   canDrawOverlays: boolean;
   isRunning: boolean;
+  accessibilityEnabled: boolean;
 }
 
 export interface OverlayPendingParticipation {
@@ -36,6 +37,7 @@ export interface OverlayUpdatesPayload {
   } | null;
   isRunning: boolean;
   canDrawOverlays: boolean;
+  accessibilityEnabled: boolean;
 }
 
 export interface NativeGeminiHttpResult {
@@ -49,10 +51,13 @@ interface ShareReceiverPlugin {
   openInstagram(options: { url?: string; handle?: string }): Promise<void>;
   getOverlayStatus(): Promise<OverlayStatus>;
   requestOverlayPermission(): Promise<{ canDrawOverlays: boolean }>;
+  requestAccessibilityPermission(): Promise<{ accessibilityEnabled: boolean }>;
+  openAppDetailsSettings(): Promise<void>;
   syncOverlayState(options: {
     apiKey: string;
     geminiModel: string;
     maxPerHour: number;
+    autoSubmitActions: boolean;
     profile: UserProfile;
     friends: FriendAccount[];
     history: ParticipationEntry[];
@@ -142,12 +147,22 @@ export async function subscribeAppResumed(onResume: () => void): Promise<(() => 
 
 export async function getNativeOverlayStatus(): Promise<OverlayStatus> {
   if (!isNativeAndroid()) {
-    return { supported: false, canDrawOverlays: false, isRunning: false };
+    return {
+      supported: false,
+      canDrawOverlays: false,
+      isRunning: false,
+      accessibilityEnabled: false,
+    };
   }
   try {
     return await ShareReceiver.getOverlayStatus();
   } catch {
-    return { supported: false, canDrawOverlays: false, isRunning: false };
+    return {
+      supported: false,
+      canDrawOverlays: false,
+      isRunning: false,
+      accessibilityEnabled: false,
+    };
   }
 }
 
@@ -158,6 +173,25 @@ export async function requestNativeOverlayPermission(): Promise<boolean> {
     return Boolean(res.canDrawOverlays);
   } catch {
     return false;
+  }
+}
+
+export async function requestNativeAccessibilityPermission(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await ShareReceiver.requestAccessibilityPermission();
+    return Boolean(res.accessibilityEnabled);
+  } catch {
+    return false;
+  }
+}
+
+export async function openNativeAppDetailsSettings(): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await ShareReceiver.openAppDetailsSettings();
+  } catch {
+    // Ignore when running outside native Android shell
   }
 }
 
@@ -173,6 +207,7 @@ export async function syncNativeOverlayState(params: {
       apiKey: params.settings.geminiApiKey,
       geminiModel: params.settings.geminiModel,
       maxPerHour: params.settings.maxPerHour,
+      autoSubmitActions: params.settings.autoSubmitActions,
       profile: params.profile,
       friends: params.friends,
       history: params.history,

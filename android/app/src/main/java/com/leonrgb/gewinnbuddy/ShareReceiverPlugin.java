@@ -96,6 +96,7 @@ public class ShareReceiverPlugin extends Plugin {
         res.put("supported", true);
         res.put("canDrawOverlays", Settings.canDrawOverlays(getContext()));
         res.put("isRunning", OverlayAssistService.isRunning());
+        res.put("accessibilityEnabled", InstagramActionAccessibilityService.isConnected());
         call.resolve(res);
     }
 
@@ -116,10 +117,42 @@ public class ShareReceiverPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void requestAccessibilityPermission(PluginCall call) {
+        Intent accIntent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+        accIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            getContext().startActivity(accIntent);
+        } catch (Exception ignored) {
+            // Fallback to App Details if direct Accessibility intent is restricted
+            Intent detailsIntent = new Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + getContext().getPackageName())
+            );
+            detailsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(detailsIntent);
+        }
+        JSObject res = new JSObject();
+        res.put("accessibilityEnabled", InstagramActionAccessibilityService.isConnected());
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openAppDetailsSettings(PluginCall call) {
+        Intent detailsIntent = new Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:" + getContext().getPackageName())
+        );
+        detailsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(detailsIntent);
+        call.resolve();
+    }
+
+    @PluginMethod
     public void syncOverlayState(PluginCall call) {
         String apiKey = call.getString("apiKey", "");
-        String geminiModel = call.getString("geminiModel", "gemini-2.5-flash");
+        String geminiModel = call.getString("geminiModel", "gemini-3.5-flash-lite");
         Integer maxPerHour = call.getInt("maxPerHour", 20);
+        Boolean autoSubmitActions = call.getBoolean("autoSubmitActions", true);
         JSObject profile = call.getObject("profile", new JSObject());
         JSArray friends = call.getArray("friends", new JSArray());
         JSArray history = call.getArray("history", new JSArray());
@@ -129,6 +162,7 @@ public class ShareReceiverPlugin extends Plugin {
             apiKey,
             geminiModel,
             maxPerHour != null ? maxPerHour : 20,
+            autoSubmitActions != null ? autoSubmitActions : true,
             profile,
             friends,
             history
@@ -219,6 +253,7 @@ public class ShareReceiverPlugin extends Plugin {
         res.put("openInApp", openInApp != null ? openInApp : JSONObject.NULL);
         res.put("isRunning", OverlayAssistService.isRunning());
         res.put("canDrawOverlays", Settings.canDrawOverlays(getContext()));
+        res.put("accessibilityEnabled", InstagramActionAccessibilityService.isConnected());
         call.resolve(res);
     }
 

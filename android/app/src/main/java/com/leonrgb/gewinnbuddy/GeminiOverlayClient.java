@@ -540,6 +540,25 @@ public final class GeminiOverlayClient {
                 task.label = label;
                 task.detail = emptyToNull(t.optString("detail", ""));
                 task.optional = t.optBoolean("optional", false);
+                JSONArray rawTargets = t.optJSONArray("targetHandles");
+                if (rawTargets != null) {
+                    for (int k = 0; k < rawTargets.length(); k++) {
+                        String normTarget = OverlayLogic.normalizeHandle(rawTargets.optString(k, ""));
+                        if (!normTarget.isEmpty() && !task.targetHandles.contains(normTarget)) {
+                            task.targetHandles.add(normTarget);
+                        }
+                    }
+                }
+                if ("follow".equals(task.type) && task.targetHandles.isEmpty()) {
+                    if (!out.organizerHandle.isEmpty()) {
+                        task.targetHandles.add(out.organizerHandle);
+                    }
+                    for (String ch : out.coHostHandles) {
+                        if (!ch.isEmpty() && !task.targetHandles.contains(ch)) {
+                            task.targetHandles.add(ch);
+                        }
+                    }
+                }
                 task.completed = false;
                 out.tasks.add(task);
             }
@@ -576,7 +595,9 @@ public final class GeminiOverlayClient {
                 if (item.detail != null) tj.put("detail", item.detail);
                 tj.put("optional", item.optional);
                 tj.put("completed", false);
-                if ("follow".equals(item.type) && !out.organizerHandle.isEmpty()) {
+                if (!item.targetHandles.isEmpty()) {
+                    tj.put("targetHandles", new JSONArray(item.targetHandles));
+                } else if ("follow".equals(item.type) && !out.organizerHandle.isEmpty()) {
                     JSONArray targets = new JSONArray();
                     targets.put(out.organizerHandle);
                     for (String ch : out.coHostHandles) targets.put(ch);

@@ -62,7 +62,10 @@ interface AnalyzeTabProps {
     taggedFriendIds: string[];
     dmFriendIds: string[];
   }) => void;
+  onToggleAutoSubmitActions: (next: boolean) => void;
   onRequestOverlayPermission: () => Promise<void>;
+  onRequestAccessibilityPermission: () => Promise<void>;
+  onOpenAppDetailsSettings: () => Promise<void>;
   onStartOverlay: () => Promise<void>;
   onStopOverlay: () => Promise<void>;
   onBrowserScreenScan: () => Promise<void>;
@@ -91,7 +94,10 @@ export function AnalyzeTab({
   onHasSavedChange,
   onRunAnalysis,
   onRecordParticipation,
+  onToggleAutoSubmitActions,
   onRequestOverlayPermission,
+  onRequestAccessibilityPermission,
+  onOpenAppDetailsSettings,
   onStartOverlay,
   onStopOverlay,
   onBrowserScreenScan,
@@ -274,7 +280,11 @@ export function AnalyzeTab({
         overlayStatus={overlayStatus}
         hasApiKey={Boolean(settings.geminiApiKey.trim())}
         isBusy={isAnalyzing}
+        autoSubmitActions={settings.autoSubmitActions}
+        onToggleAutoSubmitActions={onToggleAutoSubmitActions}
         onRequestOverlayPermission={onRequestOverlayPermission}
+        onRequestAccessibilityPermission={onRequestAccessibilityPermission}
+        onOpenAppDetailsSettings={onOpenAppDetailsSettings}
         onStartOverlay={onStartOverlay}
         onStopOverlay={onStopOverlay}
         onOpenInstagram={() => openInstagramTarget({})}
@@ -573,6 +583,21 @@ export function AnalyzeTab({
                           {(task.type === 'follow' || task.type === 'story') &&
                             analysis.organizerHandle && (
                               <div className="chip-row">
+                                {task.type === 'follow' && (
+                                  <button
+                                    type="button"
+                                    className="btn btn--secondary btn--sm"
+                                    onClick={() =>
+                                      void openInstagramTarget({
+                                        handle:
+                                          task.targetHandles?.[0] ?? analysis.organizerHandle,
+                                      })
+                                    }
+                                  >
+                                    <ExternalLink size={13} />
+                                    Profil öffnen
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="btn btn--secondary btn--sm"
