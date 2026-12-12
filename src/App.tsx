@@ -14,15 +14,28 @@ import { AnalyzeTab } from './components/AnalyzeTab';
 import { FriendsTab } from './components/FriendsTab';
 import { HistoryTab } from './components/HistoryTab';
 import { ProfileTab } from './components/ProfileTab';
+import { composeFinalComment, pickRotatedFriends } from './lib/friends';
 import { analyzeWithGemini } from './lib/geminiAnalyzer';
 import { base64JpegToUploadedImage, compressImageToJpegBase64 } from './lib/imageUtils';
 import { analyzeLocallyFallback } from './lib/localFallbackAnalyzer';
 import {
+  captureBrowserDisplayFrame,
+  consumeNativeOverlayUpdates,
   consumeNativePendingShare,
   consumePwaPendingShare,
+  copyToClipboard,
+  getNativeOverlayStatus,
+  isNativeAndroid,
+  requestNativeOverlayPermission,
+  startNativeOverlayAssist,
+  stopNativeOverlayAssist,
+  subscribeAppResumed,
   subscribeNativeShares,
+  syncNativeOverlayState,
   type IncomingSharePayload,
+  type OverlayStatus,
 } from './lib/nativeShare';
+import { mergeOverlayParticipations } from './lib/overlayMerge';
 import { getRollingHourStats } from './lib/rateLimiter';
 import {
   loadFriends,
@@ -50,16 +63,31 @@ export function App() {
   const [analysisRunId, setAnalysisRunId] = useState(0);
   const [hasSavedCurrent, setHasSavedCurrent] = useState(false);
 
+  const [overlayStatus, setOverlayStatus] = useState<OverlayStatus>(() => ({
+    supported: isNativeAndroid(),
+    canDrawOverlays: false,
+    isRunning: false,
+  }));
+
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const settingsRef = useRef(settings);
   const profileRef = useRef(profile);
+  const friendsRef = useRef(friends);
+  const historyRef = useRef(history);
+
   useEffect(() => {
     settingsRef.current = settings;
     profileRef.current = profile;
-  }, [settings, profile]);
+    friendsRef.current = friends;
+    historyRef.current = history;
+  }, [settings, profile, friends, history]);
+
+  useEffect(() => {
+    void syncNativeOverlayState({ settings, profile, friends, history });
+  }, [settings, profile, friends, history]);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -81,8 +109,69 @@ export function App() {
     return () => window.clearInterval(id);
   }, []);
 
+  const updateFriends = useCallback((next: FriendAccount[]) => {
+    setFriends(next);
+    saveFriends(next);
+  }, []);
+
+  const updateProfile = useCallback((next: UserProfile) => {
+    setProfile(next);
+    saveProfile(next);
+  }, []);
+
+  const updateSettings = useCallback((next: AppSettings) => {
+    setSettings(next);
+    saveSettings(next);
+  }, []);
+
+  const drainOverlayUpdates = useCallback(async () => {
+    if (!isNativeAndroid()) return;
+    const [status, updates] = await Promise.all([
+      getNativeOverlayStatus(),
+      consumeNativeOverlayUpdates(),
+    ]);
+    setOverlayStatus(status);
+    if (!updates) return;
+
+    if (updates.participations && updates.participations.length > 0) {
+      const merged = mergeOverlayParticipations({
+        existingHistory: historyRef.current,
+        existingFriends: friendsRef.current,
+        participations: updates.participations,
+      });
+      if (merged.changed) {
+        setHistory(merged.nextHistory);
+        saveHistory(merged.nextHistory);
+        updateFriends(merged.nextFriends);
+        setNowMs(Date.now());
+      }
+    }
+
+    if (updates.openInApp) {
+      const incomingImages = (updates.openInApp.images ?? [])
+        .slice(0, 3)
+        .map((b64, idx) => base64JpegToUploadedImage(b64, `scan_${idx + 1}.jpg`));
+      if (incomingImages.length > 0) {
+        setImages(incomingImages);
+      }
+      if (updates.openInApp.analysis) {
+        setAnalysis(updates.openInApp.analysis);
+        setAnalysisError(null);
+        setHasSavedCurrent(false);
+        setAnalysisRunId((c) => c + 1);
+      }
+      setActiveTab('analyze');
+      showToast('Scan aus Schwebendem Knopf übernommen.');
+    }
+  }, [showToast, updateFriends]);
+
   const runAnalysis = useCallback(
-    async (overrideText?: string, overrideImages?: UploadedImage[], customHint?: string) => {
+    async (
+      overrideText?: string,
+      overrideImages?: UploadedImage[],
+      customHint?: string,
+      autoCopyComment = false,
+    ) => {
       const textToUse = overrideText ?? captionText;
       const imagesToUse = overrideImages ?? images;
       const currentSettings = settingsRef.current;
@@ -118,6 +207,26 @@ export function App() {
         }
         setAnalysis(result);
         setAnalysisRunId((c) => c + 1);
+
+        if (
+          autoCopyComment &&
+          result.isGiveaway &&
+          result.status !== 'expired' &&
+          result.commentBodies.length > 0
+        ) {
+          const excludes = [result.organizerHandle, ...result.coHostHandles].filter(Boolean);
+          const picked = pickRotatedFriends(friendsRef.current, 'tag', result.tagCount, excludes, 0);
+          const finalComment = composeFinalComment(
+            result.commentBodies[0],
+            picked.map((f) => f.handle),
+          );
+          if (finalComment) {
+            const copied = await copyToClipboard(finalComment);
+            if (copied) {
+              showToast('Kommentar vorbereitet & automatisch kopiert!');
+            }
+          }
+        }
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Analyse fehlgeschlagen.';
         if (textToUse.trim()) {
@@ -137,7 +246,7 @@ export function App() {
         setIsAnalyzing(false);
       }
     },
-    [captionText, images],
+    [captionText, images, showToast],
   );
 
   const handleIncomingNativeShare = useCallback(
@@ -161,9 +270,12 @@ export function App() {
   );
 
   useEffect(() => {
-    let cleanupListener: (() => void) | null = null;
+    let cleanupShareListener: (() => void) | null = null;
+    let cleanupResumeListener: (() => void) | null = null;
 
-    const initShares = async () => {
+    const initApp = async () => {
+      await drainOverlayUpdates();
+
       const nativeShare = await consumeNativePendingShare();
       if (nativeShare) {
         handleIncomingNativeShare(nativeShare);
@@ -185,34 +297,76 @@ export function App() {
         }
       }
 
-      cleanupListener = await subscribeNativeShares(handleIncomingNativeShare);
+      cleanupShareListener = await subscribeNativeShares(handleIncomingNativeShare);
+      cleanupResumeListener = await subscribeAppResumed(() => {
+        void drainOverlayUpdates();
+      });
     };
 
-    void initShares();
-    return () => {
-      cleanupListener?.();
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void drainOverlayUpdates();
+      }
     };
-  }, [handleIncomingNativeShare, runAnalysis, showToast]);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    void initApp();
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      cleanupShareListener?.();
+      cleanupResumeListener?.();
+    };
+  }, [drainOverlayUpdates, handleIncomingNativeShare, runAnalysis, showToast]);
+
+  const handleRequestOverlayPermission = async () => {
+    await requestNativeOverlayPermission();
+    const status = await getNativeOverlayStatus();
+    setOverlayStatus(status);
+  };
+
+  const handleStartOverlay = async () => {
+    await syncNativeOverlayState({ settings, profile, friends, history });
+    const res = await startNativeOverlayAssist();
+    const status = await getNativeOverlayStatus();
+    setOverlayStatus(status);
+
+    if (res.started) {
+      showToast('Schwebender Knopf aktiv — wechsle jetzt zu Instagram!');
+    } else if (res.reason === 'overlay_permission_missing') {
+      showToast('Bitte zuerst „Über anderen Apps einblenden“ aktivieren.');
+    } else if (res.reason === 'projection_denied') {
+      showToast('Bildschirmaufnahme wurde abgebrochen.');
+    } else {
+      showToast('Schwebender Knopf konnte nicht gestartet werden.');
+    }
+  };
+
+  const handleStopOverlay = async () => {
+    await stopNativeOverlayAssist();
+    const status = await getNativeOverlayStatus();
+    setOverlayStatus({ ...status, isRunning: false });
+    showToast('Schwebender Knopf beendet.');
+  };
+
+  const handleBrowserScreenScan = async () => {
+    try {
+      const frame = await captureBrowserDisplayFrame();
+      if (!frame) {
+        showToast('Kein Bildschirmausschnitt ausgewählt.');
+        return;
+      }
+      setImages([frame]);
+      setCaptionText('');
+      await runAnalysis('', [frame], undefined, true);
+    } catch {
+      showToast('Bildschirmaufnahme abgebrochen oder nicht unterstützt.');
+    }
+  };
 
   const rateStats = useMemo(
     () => getRollingHourStats(history, settings.maxPerHour, nowMs),
     [history, settings.maxPerHour, nowMs],
   );
-
-  const updateFriends = (next: FriendAccount[]) => {
-    setFriends(next);
-    saveFriends(next);
-  };
-
-  const updateProfile = (next: UserProfile) => {
-    setProfile(next);
-    saveProfile(next);
-  };
-
-  const updateSettings = (next: AppSettings) => {
-    setSettings(next);
-    saveSettings(next);
-  };
 
   const handleRecordParticipation = ({
     entry,
@@ -330,6 +484,7 @@ export function App() {
             friends={friends}
             history={history}
             rateStats={rateStats}
+            overlayStatus={overlayStatus}
             images={images}
             captionText={captionText}
             analysis={analysis}
@@ -344,6 +499,10 @@ export function App() {
             onHasSavedChange={setHasSavedCurrent}
             onRunAnalysis={runAnalysis}
             onRecordParticipation={handleRecordParticipation}
+            onRequestOverlayPermission={handleRequestOverlayPermission}
+            onStartOverlay={handleStartOverlay}
+            onStopOverlay={handleStopOverlay}
+            onBrowserScreenScan={handleBrowserScreenScan}
             onNavigateTab={setActiveTab}
             onNotify={showToast}
           />

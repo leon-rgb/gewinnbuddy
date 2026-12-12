@@ -50,11 +50,11 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
 
-      - name: Build Android debug APK
+      - name: Run Android unit tests and build debug APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew :app:testDebugUnitTest assembleDebug --no-daemon
 
       - name: Stage GewinnBuddy.apk
         run: |
@@ -79,12 +79,13 @@ jobs:
 
           SHORT_SHA="${GITHUB_SHA::7}"
           NOTES=$(printf '%s\n' \
-            "Automatischer Android-APK-Build für **GewinnBuddy** aus Commit \`${SHORT_SHA}\`." \
+            "Automatischer Android-APK-Build für **GewinnBuddy v1.1.0 (Halbautomatik)** aus Commit \`${SHORT_SHA}\`." \
             "" \
-            "### Auf Android installieren" \
-            "1. Tippe unten auf **GewinnBuddy.apk**, um die Datei direkt auf dem Handy herunterzuladen." \
-            "2. Öffne die Datei und erlaube bei Nachfrage **Unbekannte Apps installieren**." \
-            "3. In Instagram bei jedem Gewinnspiel einfach **Screenshot machen → Teilen → GewinnBuddy** wählen.")
+            "### Neu in v1.1.0: Schwebender Knopf über Instagram" \
+            "1. Tippe unten auf **GewinnBuddy.apk**, um die Datei herunterzuladen *(Hinweis: falls eine ältere Debug-APK installiert ist, diese ggf. vorher kurz deinstallieren, falls Android auf eine abweichende Debug-Signatur hinweist)*." \
+            "2. Hinterlege im Tab **Steckbrief** deinen Gemini API-Key und im Tab **Freunde** deine Accounts." \
+            "3. Erlaube unter **Prüfen → „Über anderen Apps einblenden“** und starte den **Schwebenden Knopf**." \
+            "4. In Instagram beim Gewinnspiel einfach **1× auf den schwebenden Knopf tippen**: Post wird analysiert, Aufgaben angezeigt und der fertige Kommentar direkt in die Zwischenablage kopiert.")
 
           if gh release view latest > /dev/null 2>&1; then
             gh release upload latest GewinnBuddy.apk --clobber

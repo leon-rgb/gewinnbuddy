@@ -28,9 +28,14 @@ import { extractFirstInstagramUrl, extractInstagramShortcode, findDuplicateEntry
 import { composeFinalComment, pickRotatedFriends } from '../lib/friends';
 import { compressImageToJpegBase64 } from '../lib/imageUtils';
 import { buildCommentsFromHint } from '../lib/localFallbackAnalyzer';
-import { copyToClipboard, openInstagramTarget } from '../lib/nativeShare';
+import {
+  copyToClipboard,
+  openInstagramTarget,
+  type OverlayStatus,
+} from '../lib/nativeShare';
 import type { RollingHourStats } from '../lib/rateLimiter';
 import { createId } from '../lib/storage';
+import { FloatingAssistCard } from './FloatingAssistCard';
 
 interface AnalyzeTabProps {
   settings: AppSettings;
@@ -38,6 +43,7 @@ interface AnalyzeTabProps {
   friends: FriendAccount[];
   history: ParticipationEntry[];
   rateStats: RollingHourStats;
+  overlayStatus: OverlayStatus;
   images: UploadedImage[];
   captionText: string;
   analysis: GiveawayAnalysis | null;
@@ -56,6 +62,10 @@ interface AnalyzeTabProps {
     taggedFriendIds: string[];
     dmFriendIds: string[];
   }) => void;
+  onRequestOverlayPermission: () => Promise<void>;
+  onStartOverlay: () => Promise<void>;
+  onStopOverlay: () => Promise<void>;
+  onBrowserScreenScan: () => Promise<void>;
   onNavigateTab: (tab: AppTab) => void;
   onNotify: (msg: string) => void;
 }
@@ -66,6 +76,7 @@ export function AnalyzeTab({
   friends,
   history,
   rateStats,
+  overlayStatus,
   images,
   captionText,
   analysis,
@@ -80,6 +91,10 @@ export function AnalyzeTab({
   onHasSavedChange,
   onRunAnalysis,
   onRecordParticipation,
+  onRequestOverlayPermission,
+  onStartOverlay,
+  onStopOverlay,
+  onBrowserScreenScan,
   onNavigateTab,
   onNotify,
 }: AnalyzeTabProps) {
@@ -254,9 +269,21 @@ export function AnalyzeTab({
       : 0;
 
   return (
-    <div className="app-tab" onPaste={handlePaste}>
+    <div className="app-tab" onPaste={handlePaste} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <FloatingAssistCard
+        overlayStatus={overlayStatus}
+        hasApiKey={Boolean(settings.geminiApiKey.trim())}
+        isBusy={isAnalyzing}
+        onRequestOverlayPermission={onRequestOverlayPermission}
+        onStartOverlay={onStartOverlay}
+        onStopOverlay={onStopOverlay}
+        onOpenInstagram={() => openInstagramTarget({})}
+        onBrowserScreenScan={onBrowserScreenScan}
+        onNavigateTab={onNavigateTab}
+      />
+
       {!settings.geminiApiKey.trim() && (
-        <div className="banner banner--warning" style={{ marginBottom: 14 }}>
+        <div className="banner banner--warning">
           <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
             <strong>Für Screenshots Gemini API-Key hinterlegen:</strong> Unter{' '}
@@ -273,10 +300,10 @@ export function AnalyzeTab({
       )}
 
       {!analysis && images.length === 0 && !captionText.trim() && (
-        <div className="card card--subtle" style={{ marginBottom: 14 }}>
+        <div className="card card--subtle">
           <div className="row-inline">
             <Camera size={18} color="var(--accent)" />
-            <strong>Schnell-Workflow am Handy</strong>
+            <strong>Alternativ per Teilen-Menü</strong>
           </div>
           <ol className="step-list">
             <li>In Instagram beim Gewinnspiel einen <strong>Screenshot</strong> machen.</li>
@@ -408,7 +435,7 @@ export function AnalyzeTab({
       </section>
 
       {analysis && !analysis.isGiveaway && (
-        <section className="card" aria-label="Kein Gewinnspiel erkannt" style={{ marginTop: 14 }}>
+        <section className="card" aria-label="Kein Gewinnspiel erkannt">
           <div className="row-between">
             <span className="badge badge--neutral">Kein Gewinnspiel erkannt</span>
             {analysis.organizerHandle && <span className="mono">{analysis.organizerHandle}</span>}
@@ -421,7 +448,7 @@ export function AnalyzeTab({
       )}
 
       {analysis && analysis.isGiveaway && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 14 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <section className="card" aria-label="Auswertung und Laufzeit">
             <div className="row-between">
               <span

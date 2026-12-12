@@ -3,13 +3,18 @@
 [![CI](https://github.com/leon-rgb/gewinnbuddy/actions/workflows/ci.yml/badge.svg)](https://github.com/leon-rgb/gewinnbuddy/actions/workflows/ci.yml)
 [![Build Android APK](https://github.com/leon-rgb/gewinnbuddy/actions/workflows/build-android-apk.yml/badge.svg)](https://github.com/leon-rgb/gewinnbuddy/actions/workflows/build-android-apk.yml)
 
-**GewinnBuddy** ist ein sicherer, halbautomatischer Begleiter für Instagram-Gewinnspiele auf dem Smartphone. Er automatisiert **nicht** das Klicken in Instagram (damit dein Account nicht gesperrt wird), sondern übernimmt die gesamte Denk- und Tipparbeit per **Android-Teilen-Menü + Google Gemini Vision**.
+**GewinnBuddy** ist ein sicherer, halbautomatischer Begleiter für Instagram-Gewinnspiele auf dem Smartphone. Er automatisiert **nicht** das Klicken in Instagram (damit dein Account nicht gesperrt wird), sondern legt auf Wunsch einen **schwebenden Knopf direkt über Instagram** — ein Tipp scannt deinen Bildschirm per Google Gemini Vision und legt dir Checkliste + fertigen Kommentar sofort in die Zwischenablage.
 
 ---
 
 ## Features
 
-- **Android Teilen-Integration (`Screenshot → Teilen → GewinnBuddy`)**: Mache bei einem Instagram-Gewinnspiel einen Screenshot (oder teile den Beitragslink) und wähle **Mit GewinnBuddy prüfen**.
+- **Halbautomatischer Schwebender Instagram-Knopf (Android APK)**:
+  - Während du durch Instagram scrollst, schwebt ein kleiner Knopf (`🎁 0/20`) am Bildschirmrand.
+  - **1× Antippen** liest den sichtbaren Post per Android-Bildschirmaufnahme (`MediaProjection`) aus, prüft Laufzeit & Bedingungen und öffnet eine kompakte Ergebnis-Karte direkt über Instagram.
+  - **Auto-Kopieren:** Der fertige Kommentar (inkl. persönlicher Antwort + rotierter `@Freunde`) wird automatisch kopiert — in Instagram nur noch auf *Einfügen → Posten* tippen.
+  - **`+ Bild` für lange Texte:** Scrolle kurz weiter und tippe auf `+ Bild`, um bis zu 3 Ausschnitte eines langen Gewinnspiels gemeinsam auszuwerten.
+- **Alternativ per Android Teilen-Menü (`Screenshot → Teilen → GewinnBuddy`)**: Funktioniert jederzeit auch ohne schwebenden Knopf.
 - **KI-Auswertung & Laufzeit-Check**:
   - Erkennt automatisch, ob es sich wirklich um ein Gewinnspiel handelt.
   - Prüft das Enddatum sowie sichtbare Beitrags-Zeitstempel (*„vor 3 Wochen“*) gegen das heutige Datum, damit abgelaufene Gewinnspiele sofort aussortiert werden.
@@ -26,14 +31,15 @@
 
 ## Installation auf Android
 
-### Option 1: Native Android App (.apk) — Empfohlen
+### Option 1: Native Android App (.apk) — Empfohlen (inkl. Schwebendem Knopf)
 1. Lade die aktuelle APK direkt auf deinem Handy herunter:
    **[GewinnBuddy.apk (Latest Release)](https://github.com/leon-rgb/gewinnbuddy/releases/latest/download/GewinnBuddy.apk)**
 2. Öffne die heruntergeladene Datei und erlaube bei Nachfrage **Unbekannte Apps installieren**.
-3. Öffne Instagram bei einem Gewinnspiel → **Screenshot machen** → **Teilen → GewinnBuddy**.
+3. Hinterlege im Tab **Steckbrief** deinen kostenlosen Gemini API-Key und im Tab **Freunde** deine Accounts.
+4. Tippe im Tab **Prüfen** auf **„Über anderen Apps einblenden“ erlauben** → **Schwebenden Knopf starten** → **Zu Instagram wechseln**.
 
-### Option 2: Live Web-App (PWA) im Handy-Browser
-- Öffne **[leon-rgb.github.io/gewinnbuddy](https://leon-rgb.github.io/gewinnbuddy/)** in Android Chrome und tippe im Menü auf **App installieren / Zum Startbildschirm hinzufügen**.
+### Option 2: Live Web-App (PWA) im Handy- oder Desktop-Browser
+- Öffne **[leon-rgb.github.io/gewinnbuddy](https://leon-rgb.github.io/gewinnbuddy/)** in Android Chrome (oder Desktop-Browser inkl. *Bildschirm-Fenster scannen*) und installiere die App über das Browser-Menü.
 
 ---
 

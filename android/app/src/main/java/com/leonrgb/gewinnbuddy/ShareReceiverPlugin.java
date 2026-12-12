@@ -1,24 +1,33 @@
 package com.leonrgb.gewinnbuddy;
 
+import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentResolver;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.Settings;
 import android.util.Base64;
+import androidx.activity.result.ActivityResult;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 @CapacitorPlugin(name = "ShareReceiver")
 public class ShareReceiverPlugin extends Plugin {
@@ -28,6 +37,14 @@ public class ShareReceiverPlugin extends Plugin {
     private static final int JPEG_QUALITY = 84;
 
     private JSObject pendingShare = null;
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        if (hasListeners("appResumed")) {
+            notifyListeners("appResumed", new JSObject());
+        }
+    }
 
     @Override
     protected void handleOnNewIntent(Intent intent) {
@@ -68,6 +85,138 @@ public class ShareReceiverPlugin extends Plugin {
         empty.put("text", "");
         empty.put("images", new JSArray());
         call.resolve(empty);
+    }
+
+    @PluginMethod
+    public void getOverlayStatus(PluginCall call) {
+        JSObject res = new JSObject();
+        res.put("supported", true);
+        res.put("canDrawOverlays", Settings.canDrawOverlays(getContext()));
+        res.put("isRunning", OverlayAssistService.isRunning());
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void requestOverlayPermission(PluginCall call) {
+        boolean alreadyAllowed = Settings.canDrawOverlays(getContext());
+        if (!alreadyAllowed) {
+            Intent permIntent = new Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:" + getContext().getPackageName())
+            );
+            permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(permIntent);
+        }
+        JSObject res = new JSObject();
+        res.put("canDrawOverlays", alreadyAllowed);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void syncOverlayState(PluginCall call) {
+        String apiKey = call.getString("apiKey", "");
+        String geminiModel = call.getString("geminiModel", "gemini-2.5-flash");
+        Integer maxPerHour = call.getInt("maxPerHour", 20);
+        JSObject profile = call.getObject("profile", new JSObject());
+        JSArray friends = call.getArray("friends", new JSArray());
+        JSArray history = call.getArray("history", new JSArray());
+
+        OverlaySyncStore.saveSyncState(
+            getContext(),
+            apiKey,
+            geminiModel,
+            maxPerHour != null ? maxPerHour : 20,
+            profile,
+            friends,
+            history
+        );
+
+        if (OverlayAssistService.isRunning()) {
+            Intent refreshIntent = new Intent(getContext(), OverlayAssistService.class);
+            refreshIntent.setAction(OverlayAssistService.ACTION_REFRESH_STATE);
+            getContext().startService(refreshIntent);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void startOverlayAssist(PluginCall call) {
+        if (!Settings.canDrawOverlays(getContext())) {
+            JSObject res = new JSObject();
+            res.put("started", false);
+            res.put("reason", "overlay_permission_missing");
+            call.resolve(res);
+            return;
+        }
+
+        if (OverlayAssistService.isRunning()) {
+            JSObject res = new JSObject();
+            res.put("started", true);
+            call.resolve(res);
+            return;
+        }
+
+        MediaProjectionManager mpm = (MediaProjectionManager) getContext().getSystemService(
+            Context.MEDIA_PROJECTION_SERVICE
+        );
+        if (mpm == null) {
+            JSObject res = new JSObject();
+            res.put("started", false);
+            res.put("reason", "projection_unavailable");
+            call.resolve(res);
+            return;
+        }
+
+        Intent captureIntent = mpm.createScreenCaptureIntent();
+        startActivityForResult(call, captureIntent, "handleOverlayProjectionResult");
+    }
+
+    @ActivityCallback
+    private void handleOverlayProjectionResult(PluginCall call, ActivityResult result) {
+        if (call == null) {
+            return;
+        }
+
+        JSObject res = new JSObject();
+        if (result != null && result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
+            Intent serviceIntent = new Intent(getContext(), OverlayAssistService.class);
+            serviceIntent.setAction(OverlayAssistService.ACTION_START);
+            serviceIntent.putExtra(OverlayAssistService.EXTRA_RESULT_CODE, result.getResultCode());
+            serviceIntent.putExtra(OverlayAssistService.EXTRA_RESULT_DATA, result.getData());
+            ContextCompat.startForegroundService(getContext(), serviceIntent);
+            res.put("started", true);
+            call.resolve(res);
+            return;
+        }
+
+        res.put("started", false);
+        res.put("reason", "projection_denied");
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void stopOverlayAssist(PluginCall call) {
+        if (OverlayAssistService.isRunning()) {
+            Intent stopIntent = new Intent(getContext(), OverlayAssistService.class);
+            stopIntent.setAction(OverlayAssistService.ACTION_STOP);
+            getContext().startService(stopIntent);
+        }
+        JSObject res = new JSObject();
+        res.put("stopped", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void consumeOverlayUpdates(PluginCall call) {
+        JSONArray participations = OverlaySyncStore.drainPendingParticipations(getContext());
+        JSONObject openInApp = OverlaySyncStore.drainPendingOpenInApp(getContext());
+
+        JSObject res = new JSObject();
+        res.put("participations", participations);
+        res.put("openInApp", openInApp != null ? openInApp : JSONObject.NULL);
+        res.put("isRunning", OverlayAssistService.isRunning());
+        res.put("canDrawOverlays", Settings.canDrawOverlays(getContext()));
+        call.resolve(res);
     }
 
     @PluginMethod

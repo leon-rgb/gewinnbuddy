@@ -107,8 +107,8 @@ a:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: max(12px, env(safe-area-inset-top)) 16px 12px;
+  gap: 8px;
+  padding: max(12px, env(safe-area-inset-top)) 14px 12px;
   background-color: var(--bg-primary);
   border-bottom: 1px solid var(--border);
 }
@@ -116,14 +116,14 @@ a:hover {
 .brand-wrap {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
 .brand-mark {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
   background-color: var(--accent);
   color: var(--accent-ink);
   display: grid;
@@ -133,26 +133,28 @@ a:hover {
 
 .brand-title {
   margin: 0;
-  font-size: 1.15rem;
+  font-size: 1.03rem;
   font-weight: 800;
   letter-spacing: -0.02em;
   color: var(--text-primary);
+  white-space: nowrap;
 }
 
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .limit-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 10px;
+  padding: 5px 9px;
   border-radius: 999px;
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
