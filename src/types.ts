@@ -2,7 +2,7 @@ export type AppTab = 'analyze' | 'friends' | 'profile' | 'history';
 
 export type CommentTone = 'casual' | 'short' | 'enthusiastic';
 export type EmojiLevel = 'none' | 'subtle' | 'normal';
-export type GeminiModel = 'gemini-2.5-flash' | 'gemini-2.5-flash-lite' | 'gemini-2.0-flash';
+export type GeminiModel = string;
 export type AppTheme = 'dark' | 'light';
 
 export interface FriendAccount {

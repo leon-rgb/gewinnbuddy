@@ -38,6 +38,12 @@ export interface OverlayUpdatesPayload {
   canDrawOverlays: boolean;
 }
 
+export interface NativeGeminiHttpResult {
+  status: number;
+  body: string;
+  networkError: string;
+}
+
 interface ShareReceiverPlugin {
   consumePendingShare(): Promise<IncomingSharePayload>;
   openInstagram(options: { url?: string; handle?: string }): Promise<void>;
@@ -54,6 +60,12 @@ interface ShareReceiverPlugin {
   startOverlayAssist(): Promise<{ started: boolean; reason?: string }>;
   stopOverlayAssist(): Promise<{ stopped: boolean }>;
   consumeOverlayUpdates(): Promise<OverlayUpdatesPayload>;
+  geminiHttpRequest(options: {
+    method: 'GET' | 'POST';
+    path: string;
+    apiKey: string;
+    body?: string;
+  }): Promise<NativeGeminiHttpResult>;
   addListener(
     eventName: 'shareReceived',
     listenerFunc: (payload: IncomingSharePayload) => void,
@@ -68,6 +80,20 @@ const ShareReceiver = registerPlugin<ShareReceiverPlugin>('ShareReceiver');
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+export async function nativeGeminiHttpRequest(options: {
+  method: 'GET' | 'POST';
+  path: string;
+  apiKey: string;
+  body?: string;
+}): Promise<NativeGeminiHttpResult | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await ShareReceiver.geminiHttpRequest(options);
+  } catch {
+    return null;
+  }
 }
 
 export function canBrowserDisplayCapture(): boolean {

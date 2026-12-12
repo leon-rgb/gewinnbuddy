@@ -10,6 +10,14 @@ interface ProfileTabProps {
   onSettingsChange: (next: AppSettings) => void;
 }
 
+const MODEL_OPTIONS: Array<{ id: string; label: string }> = [
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Empfohlen · schnell & gratis)' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Sehr stark · gratis)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Neuestes Gemini 4 · gratis)' },
+  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Gratis)' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite (Kompakt · gratis)' },
+];
+
 export function ProfileTab({
   profile,
   settings,
@@ -20,11 +28,16 @@ export function ProfileTab({
   const [testingKey, setTestingKey] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
+  const hasCustomModel = !MODEL_OPTIONS.some((opt) => opt.id === settings.geminiModel);
+
   const handleTestConnection = async () => {
     setTestingKey(true);
     setTestResult(null);
     const res = await testGeminiConnection(settings.geminiApiKey, settings.geminiModel);
-    setTestResult(res);
+    if (res.ok && res.resolvedModel && res.resolvedModel !== settings.geminiModel) {
+      onSettingsChange({ ...settings, geminiModel: res.resolvedModel });
+    }
+    setTestResult({ ok: res.ok, message: res.message });
     setTestingKey(false);
   };
 
@@ -61,7 +74,10 @@ export function ProfileTab({
               value={settings.geminiApiKey}
               onChange={(e) => {
                 setTestResult(null);
-                onSettingsChange({ ...settings, geminiApiKey: e.target.value });
+                onSettingsChange({
+                  ...settings,
+                  geminiApiKey: e.target.value.replace(/\s+/g, ''),
+                });
               }}
             />
             <button
@@ -87,9 +103,14 @@ export function ProfileTab({
               onSettingsChange({ ...settings, geminiModel: e.target.value as GeminiModel })
             }
           >
-            <option value="gemini-2.5-flash">Gemini 2.5 Flash (Empfohlen)</option>
-            <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash Lite (Extra schnell)</option>
-            <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
+            {MODEL_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+            {hasCustomModel && settings.geminiModel && (
+              <option value={settings.geminiModel}>{settings.geminiModel} (Auto-erkannt)</option>
+            )}
           </select>
         </div>
 

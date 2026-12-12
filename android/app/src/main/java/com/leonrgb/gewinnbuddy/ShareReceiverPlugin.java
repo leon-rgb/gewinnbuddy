@@ -26,6 +26,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -37,6 +39,7 @@ public class ShareReceiverPlugin extends Plugin {
     private static final int JPEG_QUALITY = 84;
 
     private JSObject pendingShare = null;
+    private final ExecutorService httpExecutor = Executors.newCachedThreadPool();
 
     @Override
     protected void handleOnResume() {
@@ -217,6 +220,37 @@ public class ShareReceiverPlugin extends Plugin {
         res.put("isRunning", OverlayAssistService.isRunning());
         res.put("canDrawOverlays", Settings.canDrawOverlays(getContext()));
         call.resolve(res);
+    }
+
+    @PluginMethod
+    public void geminiHttpRequest(final PluginCall call) {
+        final String method = call.getString("method", "POST");
+        final String path = call.getString("path", "");
+        final String apiKey = call.getString("apiKey", "");
+        final String body = call.getString("body", "");
+
+        if (path == null || !path.startsWith("/v1beta/")) {
+            JSObject invalid = new JSObject();
+            invalid.put("status", 0);
+            invalid.put("body", "");
+            invalid.put("networkError", "Ungültiger Gemini API-Pfad.");
+            call.resolve(invalid);
+            return;
+        }
+
+        final String urlStr = "https://generativelanguage.googleapis.com" + path;
+        httpExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                GeminiOverlayClient.RawHttpResult result =
+                    GeminiOverlayClient.performRawGeminiRequest(method, urlStr, apiKey, body);
+                JSObject out = new JSObject();
+                out.put("status", result.status);
+                out.put("body", result.body);
+                out.put("networkError", result.networkError);
+                call.resolve(out);
+            }
+        });
     }
 
     @PluginMethod

@@ -26,7 +26,25 @@ public final class OverlaySyncStore {
     private static final String KEY_PENDING_PARTICIPATIONS = "pending_participations_json";
     private static final String KEY_PENDING_OPEN_IN_APP = "pending_open_in_app_json";
 
+    private static final String DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+    private static final Set<String> DEPRECATED_MODELS = new HashSet<>(
+        java.util.Arrays.asList(
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-2.0-flash",
+            "gemini-1.5-flash"
+        )
+    );
+
     private OverlaySyncStore() {}
+
+    private static String normalizeModel(String rawModel) {
+        String trimmed = rawModel == null ? "" : rawModel.trim();
+        if (trimmed.isEmpty() || DEPRECATED_MODELS.contains(trimmed)) {
+            return DEFAULT_GEMINI_MODEL;
+        }
+        return trimmed;
+    }
 
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -44,13 +62,8 @@ public final class OverlaySyncStore {
         int clampedMax = Math.max(1, Math.min(50, maxPerHour <= 0 ? 20 : maxPerHour));
         prefs(ctx)
             .edit()
-            .putString(KEY_API_KEY, apiKey == null ? "" : apiKey.trim())
-            .putString(
-                KEY_GEMINI_MODEL,
-                (geminiModel == null || geminiModel.trim().isEmpty())
-                    ? "gemini-2.5-flash"
-                    : geminiModel.trim()
-            )
+            .putString(KEY_API_KEY, apiKey == null ? "" : apiKey.replaceAll("\\s+", ""))
+            .putString(KEY_GEMINI_MODEL, normalizeModel(geminiModel))
             .putInt(KEY_MAX_PER_HOUR, clampedMax)
             .putString(KEY_PROFILE_JSON, profile != null ? profile.toString() : "{}")
             .putString(KEY_FRIENDS_JSON, friends != null ? friends.toString() : "[]")
@@ -63,8 +76,7 @@ public final class OverlaySyncStore {
     }
 
     public static String getGeminiModel(Context ctx) {
-        String model = prefs(ctx).getString(KEY_GEMINI_MODEL, "gemini-2.5-flash");
-        return model.isEmpty() ? "gemini-2.5-flash" : model;
+        return normalizeModel(prefs(ctx).getString(KEY_GEMINI_MODEL, DEFAULT_GEMINI_MODEL));
     }
 
     public static int getMaxPerHour(Context ctx) {

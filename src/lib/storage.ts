@@ -7,6 +7,23 @@ const STORAGE_KEYS = {
   history: 'gewinnbuddy.history.v1',
 } as const;
 
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+export const FALLBACK_GEMINI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-4-hydrogen',
+  'gemini-3.6-flash',
+  'gemini-3.1-flash-lite',
+] as const;
+
+const DEPRECATED_MODELS = new Set([
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-1.5-flash',
+]);
+
 export const DEFAULT_PROFILE: UserProfile = {
   favoriteFood: '',
   travelDestinations: '',
@@ -19,7 +36,7 @@ export const DEFAULT_PROFILE: UserProfile = {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   geminiApiKey: '',
-  geminiModel: 'gemini-2.5-flash',
+  geminiModel: DEFAULT_GEMINI_MODEL,
   maxPerHour: 20,
   theme: 'dark',
 };
@@ -67,8 +84,12 @@ export function loadSettings(): AppSettings {
   const clampedLimit = Number.isFinite(merged.maxPerHour)
     ? Math.max(1, Math.min(50, Math.round(merged.maxPerHour)))
     : 20;
+  const rawModel = typeof merged.geminiModel === 'string' ? merged.geminiModel.trim() : '';
+  const geminiModel =
+    !rawModel || DEPRECATED_MODELS.has(rawModel) ? DEFAULT_GEMINI_MODEL : rawModel;
   return {
     ...merged,
+    geminiModel,
     maxPerHour: clampedLimit,
   };
 }

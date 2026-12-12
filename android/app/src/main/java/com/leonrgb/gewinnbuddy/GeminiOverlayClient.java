@@ -10,9 +10,11 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -21,9 +23,19 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Direct REST client calling Google Gemini Vision from the Android OverlayAssistService.
+ * Direct REST client calling Google Gemini Vision from the Android OverlayAssistService
+ * and native HTTP bridge for the Capacitor WebView.
  */
 public final class GeminiOverlayClient {
+
+    public static final String DEFAULT_MODEL = "gemini-3.5-flash-lite";
+    private static final List<String> FALLBACK_MODELS = Arrays.asList(
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-4-hydrogen",
+        "gemini-3.6-flash",
+        "gemini-3.1-flash-lite"
+    );
 
     private static final Set<String> VALID_TASK_TYPES = new HashSet<>(
         Arrays.asList("follow", "like", "save", "comment", "story", "dm_share", "extra")
@@ -31,13 +43,74 @@ public final class GeminiOverlayClient {
 
     private GeminiOverlayClient() {}
 
+    public static final class RawHttpResult {
+        public final int status;
+        public final String body;
+        public final String networkError;
+
+        public RawHttpResult(int status, String body, String networkError) {
+            this.status = status;
+            this.body = body == null ? "" : body;
+            this.networkError = networkError == null ? "" : networkError;
+        }
+    }
+
+    public static RawHttpResult performRawGeminiRequest(
+        String method,
+        String urlStr,
+        String apiKey,
+        String jsonBody
+    ) {
+        if (urlStr == null || !urlStr.startsWith("https://generativelanguage.googleapis.com/")) {
+            return new RawHttpResult(0, "", "Ungültige Ziel-URL.");
+        }
+
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            String safeMethod = "GET".equalsIgnoreCase(method) ? "GET" : "POST";
+            conn.setRequestMethod(safeMethod);
+            conn.setConnectTimeout(15_000);
+            conn.setReadTimeout(35_000);
+            conn.setRequestProperty("Accept", "application/json");
+            if (apiKey != null && !apiKey.trim().isEmpty()) {
+                conn.setRequestProperty("x-goog-api-key", apiKey.trim());
+            }
+
+            if ("POST".equals(safeMethod)) {
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                byte[] bytes = (jsonBody == null ? "{}" : jsonBody).getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(bytes);
+                }
+            }
+
+            int status = conn.getResponseCode();
+            InputStream stream = status >= 200 && status < 300
+                ? conn.getInputStream()
+                : conn.getErrorStream();
+            String respText = readStream(stream);
+            return new RawHttpResult(status, respText, "");
+        } catch (Exception e) {
+            String msg = e.getClass().getSimpleName() +
+                (e.getMessage() != null ? (": " + e.getMessage()) : "");
+            return new RawHttpResult(0, "", msg);
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
     public static OverlayLogic.OverlayAnalysis analyzeScreenshots(
         String apiKey,
         String model,
         List<String> base64Jpegs,
         JSONObject profile
     ) throws Exception {
-        String cleanKey = apiKey == null ? "" : apiKey.trim();
+        String cleanKey = apiKey == null ? "" : apiKey.replaceAll("\\s+", "");
         if (cleanKey.isEmpty()) {
             throw new IllegalStateException("Kein Gemini API-Key hinterlegt. Bitte in GewinnBuddy unter Steckbrief eintragen.");
         }
@@ -45,7 +118,7 @@ public final class GeminiOverlayClient {
             throw new IllegalStateException("Kein Bildschirminhalt aufgenommen.");
         }
 
-        String primaryModel = (model == null || model.trim().isEmpty()) ? "gemini-2.5-flash" : model.trim();
+        String primaryModel = (model == null || model.trim().isEmpty()) ? DEFAULT_MODEL : model.trim();
         JSONArray parts = new JSONArray();
         int limit = Math.min(3, base64Jpegs.size());
         for (int i = 0; i < limit; i++) {
@@ -61,21 +134,102 @@ public final class GeminiOverlayClient {
         textPart.put("text", buildUserPrompt(profile));
         parts.put(textPart);
 
-        ApiResult res = callGemini(cleanKey, primaryModel, buildSystemInstruction(), parts);
-        if (
-            !res.ok &&
-            !"gemini-2.5-flash-lite".equals(primaryModel) &&
-            (res.status == 404 || res.status == 429 || res.status == 503)
-        ) {
-            res = callGemini(cleanKey, "gemini-2.5-flash-lite", buildSystemInstruction(), parts);
+        Set<String> candidatesToTry = new LinkedHashSet<>();
+        candidatesToTry.add(primaryModel);
+        candidatesToTry.addAll(FALLBACK_MODELS);
+
+        String sysInstruction = buildSystemInstruction();
+        ApiResult lastResult = null;
+        boolean saw404 = false;
+
+        for (String candidate : candidatesToTry) {
+            lastResult = callGemini(cleanKey, candidate, sysInstruction, parts);
+            if (lastResult.ok) {
+                break;
+            }
+            if (lastResult.status == 404) {
+                saw404 = true;
+            }
+            if (!shouldFallback(lastResult.status)) {
+                break;
+            }
         }
 
-        if (!res.ok || res.text == null || res.text.isEmpty()) {
-            throw new IllegalStateException(mapError(res.status, res.errorMessage));
+        if ((lastResult == null || !lastResult.ok) && saw404) {
+            List<String> liveModels = discoverGenerateContentModels(cleanKey);
+            for (String liveModel : liveModels) {
+                if (candidatesToTry.contains(liveModel)) continue;
+                lastResult = callGemini(cleanKey, liveModel, sysInstruction, parts);
+                if (lastResult.ok || !shouldFallback(lastResult.status)) {
+                    break;
+                }
+            }
         }
 
-        JSONObject rawJson = new JSONObject(stripJsonFences(res.text));
+        if (lastResult == null || !lastResult.ok || lastResult.text == null || lastResult.text.isEmpty()) {
+            int st = lastResult != null ? lastResult.status : 0;
+            String err = lastResult != null ? lastResult.errorMessage : "Unbekannter Fehler";
+            throw new IllegalStateException(mapError(st, err));
+        }
+
+        JSONObject rawJson = new JSONObject(stripJsonFences(lastResult.text));
         return normalizeResponse(rawJson, System.currentTimeMillis());
+    }
+
+    private static boolean shouldFallback(int status) {
+        return status == 404 || status == 429 || status == 503;
+    }
+
+    private static List<String> discoverGenerateContentModels(String apiKey) {
+        List<String> discovered = new ArrayList<>();
+        RawHttpResult res = performRawGeminiRequest(
+            "GET",
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100",
+            apiKey,
+            null
+        );
+        if (res.status < 200 || res.status >= 300 || res.body.isEmpty()) {
+            return discovered;
+        }
+        try {
+            JSONObject root = new JSONObject(res.body);
+            JSONArray models = root.optJSONArray("models");
+            if (models == null) return discovered;
+            for (int i = 0; i < models.length(); i++) {
+                JSONObject m = models.optJSONObject(i);
+                if (m == null) continue;
+                String name = m.optString("name", "").replaceFirst("^models/", "");
+                if (name.isEmpty()) continue;
+                String lower = name.toLowerCase(Locale.ROOT);
+                if (
+                    lower.contains("-tts") ||
+                    lower.contains("-image") ||
+                    lower.contains("embedding") ||
+                    lower.contains("live") ||
+                    lower.startsWith("veo") ||
+                    lower.startsWith("imagen") ||
+                    lower.equals("aqa")
+                ) {
+                    continue;
+                }
+                JSONArray methods = m.optJSONArray("supportedGenerationMethods");
+                boolean supportsGenerate = false;
+                if (methods != null) {
+                    for (int j = 0; j < methods.length(); j++) {
+                        if ("generateContent".equals(methods.optString(j, ""))) {
+                            supportsGenerate = true;
+                            break;
+                        }
+                    }
+                }
+                if (supportsGenerate) {
+                    discovered.add(name);
+                }
+            }
+        } catch (Exception ignored) {
+            // Return whatever was parsed cleanly
+        }
+        return discovered;
     }
 
     private static class ApiResult {
@@ -92,21 +246,12 @@ public final class GeminiOverlayClient {
         JSONArray parts
     ) {
         ApiResult out = new ApiResult();
-        HttpURLConnection conn = null;
         try {
             String encodedModel = URLEncoder.encode(model, "UTF-8");
-            URL url = new URL(
+            String urlStr =
                 "https://generativelanguage.googleapis.com/v1beta/models/" +
                 encodedModel +
-                ":generateContent"
-            );
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(15_000);
-            conn.setReadTimeout(35_000);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("x-goog-api-key", apiKey);
+                ":generateContent";
 
             JSONObject sysPart = new JSONObject();
             sysPart.put("text", systemInstruction);
@@ -118,8 +263,7 @@ public final class GeminiOverlayClient {
             contentObj.put("parts", parts);
 
             JSONObject genConfig = new JSONObject();
-            genConfig.put("temperature", 0.45);
-            genConfig.put("maxOutputTokens", 1400);
+            genConfig.put("maxOutputTokens", 4096);
             genConfig.put("responseMimeType", "application/json");
 
             JSONObject body = new JSONObject();
@@ -127,23 +271,20 @@ public final class GeminiOverlayClient {
             body.put("contents", new JSONArray().put(contentObj));
             body.put("generationConfig", genConfig);
 
-            byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(bytes);
+            RawHttpResult raw = performRawGeminiRequest("POST", urlStr, apiKey, body.toString());
+            out.status = raw.status;
+
+            if (raw.status == 0) {
+                out.ok = false;
+                out.errorMessage = raw.networkError.isEmpty() ? "Netzwerkfehler" : raw.networkError;
+                return out;
             }
 
-            int status = conn.getResponseCode();
-            out.status = status;
-            InputStream stream = status >= 200 && status < 300
-                ? conn.getInputStream()
-                : conn.getErrorStream();
-            String respText = readStream(stream);
-
-            if (status < 200 || status >= 300) {
+            if (raw.status < 200 || raw.status >= 300) {
                 out.ok = false;
-                out.errorMessage = "HTTP " + status;
+                out.errorMessage = "HTTP " + raw.status;
                 try {
-                    JSONObject errJson = new JSONObject(respText);
+                    JSONObject errJson = new JSONObject(raw.body);
                     JSONObject err = errJson.optJSONObject("error");
                     if (err != null && !err.optString("message", "").isEmpty()) {
                         out.errorMessage = err.optString("message");
@@ -154,7 +295,7 @@ public final class GeminiOverlayClient {
                 return out;
             }
 
-            JSONObject root = new JSONObject(respText);
+            JSONObject root = new JSONObject(raw.body);
             JSONArray candidates = root.optJSONArray("candidates");
             if (candidates == null || candidates.length() == 0) {
                 out.ok = false;
@@ -169,7 +310,7 @@ public final class GeminiOverlayClient {
             if (respParts != null) {
                 for (int i = 0; i < respParts.length(); i++) {
                     JSONObject p = respParts.optJSONObject(i);
-                    if (p != null) {
+                    if (p != null && !p.optBoolean("thought", false)) {
                         sb.append(p.optString("text", ""));
                     }
                 }
@@ -191,10 +332,6 @@ public final class GeminiOverlayClient {
             out.status = 0;
             out.errorMessage = e.getMessage() != null ? e.getMessage() : "Netzwerkfehler";
             return out;
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
         }
     }
 
@@ -387,7 +524,6 @@ public final class GeminiOverlayClient {
             }
         }
 
-        // Build clean JSON matching TypeScript GiveawayAnalysis for "Open in App"
         try {
             JSONObject normalized = new JSONObject();
             normalized.put("isGiveaway", out.isGiveaway);
@@ -483,18 +619,22 @@ public final class GeminiOverlayClient {
     }
 
     private static String mapError(int status, String rawMessage) {
+        String detail = (rawMessage != null && !rawMessage.isEmpty()) ? (" [" + rawMessage + "]") : "";
+        if (rawMessage != null && rawMessage.contains("FREE_TIER_VERIFICATION_REQUIRED")) {
+            return "Google verlangt für dieses Free-Tier-Projekt eine kurze Verifizierung in AI Studio" + detail;
+        }
         if (status == 400 && rawMessage != null && rawMessage.toLowerCase(Locale.ROOT).contains("api key")) {
-            return "Gemini API-Key ist ungültig.";
+            return "Gemini API-Key ungültig" + detail;
         }
         if (status == 401 || status == 403) {
-            return "API-Key abgelehnt — bitte im Steckbrief prüfen.";
+            return "Zugriff von Google abgelehnt (HTTP " + status + ")" + detail;
         }
         if (status == 429) {
-            return "Gemini-Minutenlimit erreicht — kurz warten & nochmal antippen.";
+            return "Gemini-Minutenlimit erreicht — kurz warten & nochmal antippen" + detail;
         }
         if (status == 404) {
-            return "Gemini-Modell nicht verfügbar.";
+            return "Kein kompatibles Gemini-Modell für diesen Key gefunden (HTTP 404)" + detail;
         }
-        return "Analyse fehlgeschlagen: " + (rawMessage != null ? rawMessage : ("HTTP " + status));
+        return "Analyse fehlgeschlagen (HTTP " + status + ")" + detail;
     }
 }

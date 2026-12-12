@@ -8,7 +8,8 @@ import type {
   UserProfile,
 } from '../types';
 import { normalizeHandle } from './friends';
-import { createId } from './storage';
+import { isNativeAndroid, nativeGeminiHttpRequest } from './nativeShare';
+import { createId, DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODELS } from './storage';
 
 interface RawGeminiPayload {
   isGiveaway?: boolean;
@@ -261,6 +262,58 @@ function normalizeGeminiPayload(raw: RawGeminiPayload, now: Date): GiveawayAnaly
   };
 }
 
+async function sendGeminiHttp(params: {
+  method: 'GET' | 'POST';
+  path: string;
+  apiKey: string;
+  body?: string;
+}): Promise<{ status: number; body: string; networkError: string }> {
+  const cleanKey = params.apiKey.replace(/\s+/g, '');
+
+  if (isNativeAndroid()) {
+    const nativeRes = await nativeGeminiHttpRequest({
+      method: params.method,
+      path: params.path,
+      apiKey: cleanKey,
+      body: params.body,
+    });
+    if (nativeRes) {
+      return nativeRes;
+    }
+  }
+
+  try {
+    const response = await fetch(`https://generativelanguage.googleapis.com${params.path}`, {
+      method: params.method,
+      headers: {
+        ...(params.method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+        'x-goog-api-key': cleanKey,
+      },
+      ...(params.method === 'POST' ? { body: params.body } : {}),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text, networkError: '' };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unbekannter Netzwerkfehler';
+    return { status: 0, body: '', networkError: msg };
+  }
+}
+
+function parseGoogleErrorMessage(status: number, body: string, networkError: string): string {
+  if (status === 0) {
+    return networkError || 'Netzwerkverbindung blockiert oder offline';
+  }
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: string; status?: string } };
+    if (parsed?.error?.message) {
+      return parsed.error.message;
+    }
+  } catch {
+    // Ignore non-JSON body
+  }
+  return `HTTP ${status}`;
+}
+
 async function callGeminiEndpoint(params: {
   apiKey: string;
   model: GeminiModel;
@@ -268,55 +321,53 @@ async function callGeminiEndpoint(params: {
   systemInstruction: string;
   responseMimeType?: string;
   maxOutputTokens?: number;
-  temperature?: number;
 }): Promise<{ ok: boolean; status: number; text?: string; errorMessage?: string }> {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(params.model)}:generateContent`;
-
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': params.apiKey.trim(),
+  const path = `/v1beta/models/${encodeURIComponent(params.model)}:generateContent`;
+  const payload = JSON.stringify({
+    systemInstruction: {
+      parts: [{ text: params.systemInstruction }],
     },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: params.systemInstruction }],
+    contents: [
+      {
+        role: 'user',
+        parts: params.parts,
       },
-      contents: [
-        {
-          role: 'user',
-          parts: params.parts,
-        },
-      ],
-      generationConfig: {
-        temperature: params.temperature ?? 0.45,
-        maxOutputTokens: params.maxOutputTokens ?? 1400,
-        ...(params.responseMimeType ? { responseMimeType: params.responseMimeType } : {}),
-      },
-    }),
+    ],
+    generationConfig: {
+      maxOutputTokens: params.maxOutputTokens ?? 4096,
+      ...(params.responseMimeType ? { responseMimeType: params.responseMimeType } : {}),
+    },
   });
 
-  if (!response.ok) {
-    let apiError = `HTTP ${response.status}`;
-    try {
-      const errJson = (await response.json()) as { error?: { message?: string } };
-      if (errJson?.error?.message) {
-        apiError = errJson.error.message;
-      }
-    } catch {
-      // Keep status error
-    }
-    return { ok: false, status: response.status, errorMessage: apiError };
+  const http = await sendGeminiHttp({
+    method: 'POST',
+    path,
+    apiKey: params.apiKey,
+    body: payload,
+  });
+
+  if (http.status < 200 || http.status >= 300) {
+    return {
+      ok: false,
+      status: http.status,
+      errorMessage: parseGoogleErrorMessage(http.status, http.body, http.networkError),
+    };
   }
 
-  const data = (await response.json()) as {
+  let data: {
     candidates?: Array<{
-      content?: { parts?: Array<{ text?: string }> };
+      content?: { parts?: Array<{ text?: string; thought?: boolean }> };
     }>;
   };
+  try {
+    data = JSON.parse(http.body) as typeof data;
+  } catch {
+    return { ok: false, status: 500, errorMessage: 'Ungültige JSON-Antwort von Gemini.' };
+  }
 
   const text = data.candidates?.[0]?.content?.parts
-    ?.map((part) => part.text ?? '')
+    ?.filter((part) => !part.thought)
+    .map((part) => part.text ?? '')
     .join('')
     .trim();
 
@@ -324,23 +375,122 @@ async function callGeminiEndpoint(params: {
     return { ok: false, status: 500, errorMessage: 'Leere Antwort von Gemini erhalten.' };
   }
 
-  return { ok: true, status: response.status, text };
+  return { ok: true, status: http.status, text };
+}
+
+export async function listAvailableGeminiModels(apiKey: string): Promise<{
+  ok: boolean;
+  status: number;
+  models: string[];
+  errorMessage?: string;
+}> {
+  const cleanKey = apiKey.replace(/\s+/g, '');
+  if (!cleanKey) {
+    return { ok: false, status: 400, models: [], errorMessage: 'API-Key fehlt.' };
+  }
+
+  const http = await sendGeminiHttp({
+    method: 'GET',
+    path: '/v1beta/models?pageSize=100',
+    apiKey: cleanKey,
+  });
+
+  if (http.status < 200 || http.status >= 300) {
+    return {
+      ok: false,
+      status: http.status,
+      models: [],
+      errorMessage: parseGoogleErrorMessage(http.status, http.body, http.networkError),
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(http.body) as {
+      models?: Array<{
+        name?: string;
+        supportedGenerationMethods?: string[];
+      }>;
+    };
+
+    const rawNames = (parsed.models ?? [])
+      .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
+      .map((m) => (m.name ?? '').replace(/^models\//, ''))
+      .filter(Boolean)
+      .filter((name) => {
+        const lower = name.toLowerCase();
+        return (
+          !lower.includes('-tts') &&
+          !lower.includes('-image') &&
+          !lower.includes('embedding') &&
+          !lower.includes('live') &&
+          !lower.startsWith('veo') &&
+          !lower.startsWith('imagen') &&
+          lower !== 'aqa'
+        );
+      });
+
+    const preferredOrder = new Map<string, number>(
+      FALLBACK_GEMINI_MODELS.map((id, idx) => [id, idx]),
+    );
+
+    const sorted = [...new Set(rawNames)].sort((a, b) => {
+      const pa = preferredOrder.get(a);
+      const pb = preferredOrder.get(b);
+      if (pa !== undefined && pb !== undefined) return pa - pb;
+      if (pa !== undefined) return -1;
+      if (pb !== undefined) return 1;
+
+      const aIsFlash = /flash|hydrogen/i.test(a) ? 0 : 1;
+      const bIsFlash = /flash|hydrogen/i.test(b) ? 0 : 1;
+      if (aIsFlash !== bIsFlash) return aIsFlash - bIsFlash;
+      return b.localeCompare(a);
+    });
+
+    return { ok: true, status: http.status, models: sorted };
+  } catch {
+    return { ok: false, status: 500, models: [], errorMessage: 'Modellliste nicht lesbar.' };
+  }
+}
+
+function shouldTryFallbackModel(status: number, rawMessage?: string): boolean {
+  if (status === 404 || status === 429 || status === 503) return true;
+  if (status === 403 && rawMessage && /model|deprecated|no longer available/i.test(rawMessage)) {
+    return true;
+  }
+  return false;
+}
+
+function isInvalidApiKeyError(status: number, rawMessage?: string): boolean {
+  if (status === 400 && rawMessage && /api key/i.test(rawMessage)) return true;
+  if (status === 401) return true;
+  if (status === 403 && rawMessage && /api_key|api key invalid|unregistered callers/i.test(rawMessage)) {
+    return true;
+  }
+  return false;
 }
 
 function mapGeminiErrorMessage(status: number, rawMessage?: string): string {
-  if (status === 400 && rawMessage?.toLowerCase().includes('api key')) {
-    return 'Der Gemini API-Key ist ungültig. Bitte unter „Steckbrief“ prüfen.';
+  const detail = rawMessage ? ` [HTTP ${status}: ${rawMessage}]` : ` [HTTP ${status}]`;
+
+  if (status === 0) {
+    return `Netzwerkfehler — bitte Internetverbindung auf dem Handy prüfen (${rawMessage || 'Verbindung fehlgeschlagen'}).`;
   }
-  if (status === 401 || status === 403) {
-    return 'Zugriff abgelehnt (API-Key ungültig oder gesperrt). Bitte unter „Steckbrief“ prüfen.';
+  if (rawMessage && rawMessage.includes('FREE_TIER_VERIFICATION_REQUIRED')) {
+    return `Google verlangt in AI Studio eine kurze Konto-/Geräte-Verifizierung für das Free Tier.${detail}`;
+  }
+  if (isInvalidApiKeyError(status, rawMessage)) {
+    return `Der Gemini API-Key ist ungültig oder wurde widerrufen. Bitte unter „Steckbrief“ prüfen.${detail}`;
+  }
+  if (status === 403) {
+    return `Zugriff von Google abgelehnt — prüfe in AI Studio, ob der Key aktiv und für die Gemini API freigegeben ist.${detail}`;
   }
   if (status === 429) {
-    return 'Kostenloses Gemini-Minutenlimit kurz erreicht — bitte 10–20 Sekunden warten und erneut tippen.';
+    return `Kostenloses Gemini-Minutenlimit erreicht — kurz warten und erneut tippen.${detail}`;
   }
   if (status === 404) {
-    return 'Gewähltes Gemini-Modell nicht verfügbar. Bitte unter „Steckbrief“ auf „gemini-2.5-flash“ stellen.';
+    return `Kein kompatibles Gemini-Modell für diesen Key gefunden.${detail}`;
   }
-  return `Gemini-Anfrage fehlgeschlagen (${rawMessage ?? `Fehler ${status}`}).`;
+  return `Gemini-Anfrage fehlgeschlagen.${detail}`;
 }
 
 export async function analyzeWithGemini(params: {
@@ -353,7 +503,7 @@ export async function analyzeWithGemini(params: {
   now?: Date;
 }): Promise<GiveawayAnalysis> {
   const { apiKey, model, images, captionText, profile, customHint, now = new Date() } = params;
-  const cleanKey = apiKey.trim();
+  const cleanKey = apiKey.replace(/\s+/g, '');
   if (!cleanKey) {
     throw new Error('Kein Gemini API-Key hinterlegt.');
   }
@@ -369,31 +519,47 @@ export async function analyzeWithGemini(params: {
   });
 
   const systemInstruction = buildSystemInstruction();
-  let result = await callGeminiEndpoint({
-    apiKey: cleanKey,
-    model,
-    parts,
-    systemInstruction,
-    responseMimeType: 'application/json',
-  });
+  const candidates = [...new Set([model || DEFAULT_GEMINI_MODEL, ...FALLBACK_GEMINI_MODELS])];
 
-  // Fallback once to flash-lite on 404/429/503 if primary model wasn't already flash-lite
-  if (
-    !result.ok &&
-    model !== 'gemini-2.5-flash-lite' &&
-    (result.status === 404 || result.status === 429 || result.status === 503)
-  ) {
+  let result: { ok: boolean; status: number; text?: string; errorMessage?: string } | null = null;
+  let sawModelMiss = false;
+
+  for (const candidate of candidates) {
     result = await callGeminiEndpoint({
       apiKey: cleanKey,
-      model: 'gemini-2.5-flash-lite',
+      model: candidate,
       parts,
       systemInstruction,
       responseMimeType: 'application/json',
     });
+    if (result.ok) break;
+    if (result.status === 404) sawModelMiss = true;
+    if (!shouldTryFallbackModel(result.status, result.errorMessage)) break;
   }
 
-  if (!result.ok || !result.text) {
-    throw new Error(mapGeminiErrorMessage(result.status, result.errorMessage));
+  if ((!result || !result.ok) && sawModelMiss) {
+    const discovered = await listAvailableGeminiModels(cleanKey);
+    if (discovered.ok) {
+      for (const liveModel of discovered.models.slice(0, 3)) {
+        if (candidates.includes(liveModel)) continue;
+        result = await callGeminiEndpoint({
+          apiKey: cleanKey,
+          model: liveModel,
+          parts,
+          systemInstruction,
+          responseMimeType: 'application/json',
+        });
+        if (result.ok || !shouldTryFallbackModel(result.status, result.errorMessage)) {
+          break;
+        }
+      }
+    }
+  }
+
+  if (!result || !result.ok || !result.text) {
+    throw new Error(
+      mapGeminiErrorMessage(result?.status ?? 0, result?.errorMessage),
+    );
   }
 
   let parsed: RawGeminiPayload;
@@ -409,33 +575,78 @@ export async function analyzeWithGemini(params: {
 export async function testGeminiConnection(
   apiKey: string,
   model: GeminiModel,
-): Promise<{ ok: boolean; message: string }> {
-  const cleanKey = apiKey.trim();
+): Promise<{
+  ok: boolean;
+  message: string;
+  resolvedModel?: string;
+  availableModels?: string[];
+}> {
+  const cleanKey = apiKey.replace(/\s+/g, '');
   if (!cleanKey) {
     return { ok: false, message: 'Bitte zuerst einen Google Gemini API-Key einfügen.' };
   }
 
-  try {
-    const res = await callGeminiEndpoint({
-      apiKey: cleanKey,
-      model,
-      parts: [{ text: 'Antworte nur mit: OK' }],
-      systemInstruction: 'Antworte kurz mit OK.',
-      maxOutputTokens: 16,
-      temperature: 0,
-    });
+  const targetModel = model?.trim() || DEFAULT_GEMINI_MODEL;
+  const firstRes = await callGeminiEndpoint({
+    apiKey: cleanKey,
+    model: targetModel,
+    parts: [{ text: 'Antworte nur mit: OK' }],
+    systemInstruction: 'Antworte kurz mit OK.',
+    maxOutputTokens: 256,
+  });
 
-    if (!res.ok) {
-      return { ok: false, message: mapGeminiErrorMessage(res.status, res.errorMessage) };
-    }
+  if (firstRes.ok) {
     return {
       ok: true,
-      message: `Verbindung erfolgreich (${model} antwortet).`,
-    };
-  } catch {
-    return {
-      ok: false,
-      message: 'Netzwerkfehler — bitte Internetverbindung auf dem Handy prüfen.',
+      resolvedModel: targetModel,
+      message: `Verbindung erfolgreich (${targetModel} antwortet).`,
     };
   }
+
+  if (isInvalidApiKeyError(firstRes.status, firstRes.errorMessage) || firstRes.status === 0) {
+    return {
+      ok: false,
+      message: mapGeminiErrorMessage(firstRes.status, firstRes.errorMessage),
+    };
+  }
+
+  // Try live model discovery + active fallbacks
+  const discovered = await listAvailableGeminiModels(cleanKey);
+  const candidatesToTry = [
+    ...new Set([
+      ...(discovered.ok ? discovered.models : []),
+      ...FALLBACK_GEMINI_MODELS,
+    ]),
+  ]
+    .filter((id) => id !== targetModel)
+    .slice(0, 4);
+
+  let lastRes = firstRes;
+  for (const candidate of candidatesToTry) {
+    const attempt = await callGeminiEndpoint({
+      apiKey: cleanKey,
+      model: candidate,
+      parts: [{ text: 'Antworte nur mit: OK' }],
+      systemInstruction: 'Antworte kurz mit OK.',
+      maxOutputTokens: 256,
+    });
+    if (attempt.ok) {
+      return {
+        ok: true,
+        resolvedModel: candidate,
+        availableModels: discovered.models,
+        message: `Verbindung erfolgreich! Modell „${candidate}“ antwortet (automatisch ausgewählt).`,
+      };
+    }
+    lastRes = attempt;
+    if (isInvalidApiKeyError(attempt.status, attempt.errorMessage) || attempt.status === 0) {
+      break;
+    }
+  }
+
+  return {
+    ok: false,
+    availableModels: discovered.models,
+    message: mapGeminiErrorMessage(lastRes.status, lastRes.errorMessage),
+  };
 }
