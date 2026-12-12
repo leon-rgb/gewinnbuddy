@@ -1,0 +1,8 @@
+{
+  "appId": "com.leonrgb.gewinnbuddy",
+  "appName": "GewinnBuddy",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#121316"
+  }
+}

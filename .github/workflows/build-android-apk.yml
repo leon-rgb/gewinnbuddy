@@ -1,0 +1,94 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'README.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build web bundle and sync Capacitor Android
+        run: npm run cap:sync
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Build Android debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Stage GewinnBuddy.apk
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk GewinnBuddy.apk
+          ls -lh GewinnBuddy.apk
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GewinnBuddy-apk
+          path: GewinnBuddy.apk
+          retention-days: 30
+
+      - name: Publish rolling latest GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f latest "$GITHUB_SHA"
+          git push -f origin latest
+
+          SHORT_SHA="${GITHUB_SHA::7}"
+          NOTES=$(printf '%s\n' \
+            "Automatischer Android-APK-Build für **GewinnBuddy** aus Commit \`${SHORT_SHA}\`." \
+            "" \
+            "### Auf Android installieren" \
+            "1. Tippe unten auf **GewinnBuddy.apk**, um die Datei direkt auf dem Handy herunterzuladen." \
+            "2. Öffne die Datei und erlaube bei Nachfrage **Unbekannte Apps installieren**." \
+            "3. In Instagram bei jedem Gewinnspiel einfach **Screenshot machen → Teilen → GewinnBuddy** wählen.")
+
+          if gh release view latest > /dev/null 2>&1; then
+            gh release upload latest GewinnBuddy.apk --clobber
+            gh release edit latest --title "GewinnBuddy Android APK (Latest)" --notes "$NOTES" --latest
+          else
+            gh release create latest GewinnBuddy.apk --title "GewinnBuddy Android APK (Latest)" --notes "$NOTES" --latest
+          fi
