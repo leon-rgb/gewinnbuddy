@@ -368,11 +368,19 @@ public final class GeminiOverlayClient {
             "   - Wenn Ende < 24 Stunden -> \"ending_soon\". Wenn kein Datum sichtbar -> \"unknown\".\n" +
             "3. Extrahiere alle Teilnahmebedingungen als konkrete Aufgaben (follow, like, save, comment, story, dm_share, extra). Markiere Extralos-Bedingungen mit \"optional\": true.\n" +
             "4. Bestimme \"tagCount\" (wie viele Freunde markiert werden müssen, 0 wenn keine) sowie \"requiresDmShare\" und \"dmShareCount\".\n" +
-            "5. FRAGEN & KOMMENTAR-ANTWORTEN:\n" +
-            "   - Erkenne, ob im Kommentar eine Frage beantwortet oder Auswahl getroffen werden muss.\n" +
-            "   - Beantworte sie authentisch & locker auf Deutsch mithilfe des Steckbriefs (oder anhand des Bildes, wenn der Steckbrief dazu nichts enthält).\n" +
+            "5. FRAGEN, RÄTSEL, AKTIEN & KOMMENTAR-ANTWORTEN (SEHR WICHTIG!):\n" +
+            "   - Erkenne, ob im Kommentar eine Frage beantwortet, ein Rätsel gelöst, eine Aktie/ein Unternehmen genannt oder eine Auswahl getroffen werden muss.\n" +
+            "   - RÄTSEL & AKTIEN/UNTERNEHMEN (z. B. Trade Republic, Marken, Adventskalender):\n" +
+            "     * Prüfe genau, ob ein bestimmtes Unternehmen, eine Aktie, Marke oder ein Rätsel gesucht wird (\"Welches Unternehmen suchen wir?\", \"Welche Aktie passt zum Text?\").\n" +
+            "     * Gibt es aus den Hinweisen eine eindeutige richtige Lösung, löse sie korrekt und nenne genau dieses Unternehmen / diese Aktie in allen 3 Vorschlägen (leicht variiert).\n" +
+            "     * Wird offen nach einer passenden Aktie/Firma zum Thema gefragt (z. B. Kaffee, KI, Weihnachten, Gaming), wähle 3 verschiedene bekannte, real börsennotierte Unternehmen/Aktien passend zum Text.\n" +
+            "     * Verlangt der Post ein genaues Format (z. B. \"nur den Namen der Aktie\" oder \"ein Emoji\"), halte dich exakt daran.\n" +
+            "   - PERSÖNLICHE FRAGEN & LEERER STECKBRIEF (Steckbrief ist komplett optional!):\n" +
+            "     * Nutze den Steckbrief, wenn er ausgefüllt ist und passt.\n" +
+            "     * Ist der Steckbrief leer oder enthält nichts zur Frage, DENKE DIR SELBST sofort 3 konkrete, abwechslungsreiche, natürliche deutsche Antworten aus (z. B. Pasta / Pizza / Tiramisu) — niemals Platzhalter wie [Aktie] oder [Essen]!\n" +
+            "   - Schreibe in \"profileMatchNote\" kurz die Herleitung (z. B. \"Rätsel gelöst: NVIDIA\" oder \"Passend zum Post ausgedacht\").\n" +
             "   - WICHTIG: Schreibe in \"commentBodies\" KEINE @Accountnamen und KEINE @Platzhalter! Unsere App hängt die echten @Freunde selbst an.\n" +
-            "   - Formuliere 3 abwechslungsreiche, natürliche deutsche Kommentare.\n\n" +
+            "   - Formuliere 3 abwechslungsreiche, lockere, echte deutsche Kommentare.\n\n" +
             "Gib AUSSCHLIESSLICH gültiges JSON zurück:\n" +
             "{\n" +
             "  \"isGiveaway\": boolean,\n" +
@@ -413,6 +421,13 @@ public final class GeminiOverlayClient {
         String tone = profile != null ? profile.optString("tone", "casual") : "casual";
         String emoji = profile != null ? profile.optString("emojiLevel", "subtle") : "subtle";
 
+        boolean hasAnyProfile =
+            hasValue(profile, "favoriteFood") ||
+            hasValue(profile, "travelDestinations") ||
+            hasValue(profile, "hobbies") ||
+            hasValue(profile, "styleAndColors") ||
+            hasValue(profile, "aboutMeNotes");
+
         String toneText = "short".equals(tone)
             ? "kurz & knackig (1 kurzer Satz)"
             : "enthusiastic".equals(tone)
@@ -426,7 +441,9 @@ public final class GeminiOverlayClient {
 
         return "Aktuelles Datum & Uhrzeit (Europe/Berlin): " + deFmt.format(now) +
             " (ISO: " + isoFmt.format(now) + ")\n\n" +
-            "PERSÖNLICHER STECKBRIEF DES NUTZERS:\n" +
+            "PERSÖNLICHER STECKBRIEF DES NUTZERS" +
+            (hasAnyProfile ? "" : " (leer — denke dir automatisch passende, natürliche und konkrete Antworten zum Post aus!)") +
+            ":\n" +
             "- Lieblingsessen & Drinks: " + favFood + "\n" +
             "- Bevorzugte Reiseziele: " + travel + "\n" +
             "- Hobbys & Interessen: " + hobbies + "\n" +
@@ -437,10 +454,14 @@ public final class GeminiOverlayClient {
             "(Direkter Bildschirm-Scan aus Instagram — lies alle sichtbaren Infos, Post-Texte, Accountnamen und Zeitstempel direkt aus dem Bild.)";
     }
 
+    private static boolean hasValue(JSONObject obj, String key) {
+        return obj != null && !obj.optString(key, "").trim().isEmpty();
+    }
+
     private static String optOrFallback(JSONObject obj, String key) {
-        if (obj == null) return "(nicht ausgefüllt)";
+        if (obj == null) return "(nicht ausgefüllt — bei Bedarf selbst was Passendes ausdenken)";
         String v = obj.optString(key, "").trim();
-        return v.isEmpty() ? "(nicht ausgefüllt)" : v;
+        return v.isEmpty() ? "(nicht ausgefüllt — bei Bedarf selbst was Passendes ausdenken)" : v;
     }
 
     private static OverlayLogic.OverlayAnalysis normalizeResponse(JSONObject raw, long nowMs) {

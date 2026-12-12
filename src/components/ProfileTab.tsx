@@ -152,8 +152,9 @@ export function ProfileTab({
         <div>
           <h2 className="section-heading">Mein Steckbrief für Gewinnspiel-Fragen</h2>
           <p className="section-sub">
-            Wenn ein Post z. B. nach deinem Lieblingsessen oder Traumurlaub fragt, formuliert
-            GewinnBuddy daraus automatisch echte Antworten.
+            Optional: Auch wenn du hier nichts ausfüllst, denkt sich GewinnBuddy automatisch passende
+            Antworten aus (inkl. Rätsel &amp; Aktien/Unternehmen z. B. bei Trade Republic). Wenn du
+            Vorlieben einträgst, klingen persönliche Antworten noch mehr nach dir.
           </p>
         </div>
 

@@ -119,7 +119,7 @@ function parseGermanDeadline(
 
 function detectQuestionTopic(text: string): {
   question: string | null;
-  topic: 'food' | 'travel' | 'hobby' | 'style' | 'general' | null;
+  topic: 'food' | 'travel' | 'hobby' | 'style' | 'finance' | 'general' | null;
 } {
   const lower = text.toLowerCase();
 
@@ -131,6 +131,9 @@ function detectQuestionTopic(text: string): {
 
   const extracted = explicitMatch ? explicitMatch[1].trim() : null;
 
+  if (/(?:aktie|aktien|unternehmen|konzern|börse|trade\s*republic|etf|depot|firma|wertpapier)/i.test(lower)) {
+    return { question: extracted ?? 'Welche Aktie bzw. welches Unternehmen passt?', topic: 'finance' };
+  }
   if (/(?:isst|esst|essen|gericht|kochen|snack|pizza|pasta|restaurant|frühstück|rezept|geschmack|schmeckt|drink|getränk|kaffee)/i.test(lower)) {
     return { question: extracted ?? 'Was isst oder genießt du am liebsten?', topic: 'food' };
   }
@@ -178,9 +181,27 @@ export function buildCommentsFromHint(
   return candidates.map((c, idx) => decorateComment(c, profile.tone, profile.emojiLevel, idx));
 }
 
+function inferFallbackStockCandidates(text: string): string[] {
+  const lower = text.toLowerCase();
+  if (/(?:ki|chip|ai|rechenzentrum|grafikkarte|halbleiter)/i.test(lower)) {
+    return ['NVIDIA', 'Microsoft', 'Alphabet'];
+  }
+  if (/(?:kaffee|getränk|limo|weihnacht|santa|geschenk|schoko)/i.test(lower)) {
+    return ['Coca-Cola', 'Starbucks', 'Mondelez'];
+  }
+  if (/(?:luxus|mode|tasche|uhr|schmuck)/i.test(lower)) {
+    return ['LVMH', 'Hermès', 'Nike'];
+  }
+  if (/(?:gaming|konsole|spiel|mario|zocken)/i.test(lower)) {
+    return ['Nintendo', 'Sony', 'Microsoft'];
+  }
+  return ['Apple', 'Microsoft', 'Amazon'];
+}
+
 function buildQuestionComments(
-  topic: 'food' | 'travel' | 'hobby' | 'style' | 'general' | null,
+  topic: 'food' | 'travel' | 'hobby' | 'style' | 'finance' | 'general' | null,
   profile: UserProfile,
+  captionText: string,
   customHint?: string,
 ): { commentBodies: string[]; profileMatchNote: string | null } {
   if (customHint && customHint.trim().length > 0) {
@@ -190,68 +211,106 @@ function buildQuestionComments(
     };
   }
 
-  const pickAnswer = (raw: string, fallback: string): { value: string; fromProfile: boolean } => {
+  const pickAnswer = (raw: string): { value: string; fromProfile: boolean } => {
     const clean = raw.trim();
-    return clean.length > 0 ? { value: clean, fromProfile: true } : { value: fallback, fromProfile: false };
+    return clean.length > 0 ? { value: clean, fromProfile: true } : { value: '', fromProfile: false };
   };
 
-  if (topic === 'food') {
-    const { value, fromProfile } = pickAnswer(profile.favoriteFood, 'frische Steinofenpizza und Pasta');
+  if (topic === 'finance') {
+    const stocks = inferFallbackStockCandidates(captionText);
     const rawBodies = [
-      `Am allerliebsten esse ich ${value} — da kann ich einfach nicht nein sagen!`,
-      `Ganz klar ${value}, dafür lasse ich alles andere stehen.`,
-      `Bei mir ganz oben auf der Liste: ${value}! Da mache ich super gerne mit.`,
+      `Hier passt für mich ganz klar ${stocks[0]}!`,
+      `Ich würde hier auf ${stocks[1]} setzen.`,
+      `Mein Pick dazu wäre eindeutig ${stocks[2]}!`,
     ];
+    return {
+      commentBodies: rawBodies.map((b, i) => decorateComment(b, profile.tone, profile.emojiLevel, i)),
+      profileMatchNote:
+        'Offline-Vorschläge passend zum Text (mit aktivem Gemini-Key wird auch jedes Bild-Rätsel exakt gelöst).',
+    };
+  }
+
+  if (topic === 'food') {
+    const { value, fromProfile } = pickAnswer(profile.favoriteFood);
+    const rawBodies = fromProfile
+      ? [
+          `Am allerliebsten esse ich ${value} — da kann ich einfach nicht nein sagen!`,
+          `Ganz klar ${value}, dafür lasse ich alles andere stehen.`,
+          `Bei mir ganz oben auf der Liste: ${value}! Da mache ich super gerne mit.`,
+        ]
+      : [
+          'Am allerliebsten esse ich frische Steinofenpizza — da kann ich nie nein sagen!',
+          'Ganz klar cremige Pasta Carbonara, dafür lasse ich alles stehen.',
+          'Bei mir ganz oben auf der Liste: Sushi und zum Nachtisch Tiramisu!',
+        ];
     return {
       commentBodies: rawBodies.map((b, i) => decorateComment(b, profile.tone, profile.emojiLevel, i)),
       profileMatchNote: fromProfile
         ? `Aus deinem Steckbrief (Lieblingsessen: ${value}) übernommen.`
-        : 'Kein Lieblingsessen im Steckbrief hinterlegt — sinnvolle Standard-Antwort erstellt.',
+        : 'Steckbrief leer — 3 passende Essens-Ideen automatisch ausgedacht.',
     };
   }
 
   if (topic === 'travel') {
-    const { value, fromProfile } = pickAnswer(profile.travelDestinations, 'Italien oder ans Meer in den Süden');
-    const rawBodies = [
-      `Am liebsten würde ich direkt nach ${value} fahren — einfach raus und abschalten!`,
-      `Mein absolutes Traumziel wäre ${value}, das wäre eine perfekte Auszeit.`,
-      `Ganz klar ${value}! Da hätte ich sofort Lust auf Kofferpacken.`,
-    ];
+    const { value, fromProfile } = pickAnswer(profile.travelDestinations);
+    const rawBodies = fromProfile
+      ? [
+          `Am liebsten würde ich direkt nach ${value} fahren — einfach raus und abschalten!`,
+          `Mein absolutes Traumziel wäre ${value}, das wäre eine perfekte Auszeit.`,
+          `Ganz klar ${value}! Da hätte ich sofort Lust auf Kofferpacken.`,
+        ]
+      : [
+          'Am liebsten würde ich direkt nach Italien ans Meer fahren — einfach abschalten!',
+          'Mein Traumziel wäre eine Auszeit in den Bergen in Südtirol.',
+          'Ganz klar ein Kurztrip nach Barcelona! Da hätte ich sofort Lust drauf.',
+        ];
     return {
       commentBodies: rawBodies.map((b, i) => decorateComment(b, profile.tone, profile.emojiLevel, i)),
       profileMatchNote: fromProfile
         ? `Aus deinem Steckbrief (Reiseziele: ${value}) übernommen.`
-        : 'Keine Reiseziele im Steckbrief hinterlegt — allgemeine Reiseantwort erstellt.',
+        : 'Steckbrief leer — 3 passende Reiseziele automatisch ausgedacht.',
     };
   }
 
   if (topic === 'hobby') {
-    const { value, fromProfile } = pickAnswer(profile.hobbies, 'gutes Essen mit Freunden und draußen unterwegs sein');
-    const rawBodies = [
-      `In meiner Freizeit mache ich am liebsten ${value} — das macht den Kopf frei.`,
-      `Ganz klar ${value}! Dafür nehme ich mir am Wochenende am liebsten Zeit.`,
-      `Am meisten Spaß macht mir ${value}, da würde der Gewinn super passen.`,
-    ];
+    const { value, fromProfile } = pickAnswer(profile.hobbies);
+    const rawBodies = fromProfile
+      ? [
+          `In meiner Freizeit mache ich am liebsten ${value} — das macht den Kopf frei.`,
+          `Ganz klar ${value}! Dafür nehme ich mir am Wochenende am liebsten Zeit.`,
+          `Am meisten Spaß macht mir ${value}, da würde der Gewinn super passen.`,
+        ]
+      : [
+          'Am Wochenende bin ich am liebsten draußen unterwegs und treffe Freunde!',
+          'In meiner Freizeit koche ich super gerne etwas Besonderes.',
+          'Sport, gute Musik und abends entspannt abschalten — genau mein Ding!',
+        ];
     return {
       commentBodies: rawBodies.map((b, i) => decorateComment(b, profile.tone, profile.emojiLevel, i)),
       profileMatchNote: fromProfile
         ? `Aus deinem Steckbrief (Hobbys: ${value}) übernommen.`
-        : 'Keine Hobbys im Steckbrief — allgemeine Freizeit-Antwort erstellt.',
+        : 'Steckbrief leer — 3 passende Freizeit-Antworten automatisch ausgedacht.',
     };
   }
 
   if (topic === 'style') {
-    const { value, fromProfile } = pickAnswer(profile.styleAndColors, 'schlichte Naturtöne oder klassisches Schwarz');
-    const rawBodies = [
-      `Mir gefällt am besten ${value} — das passt einfach zu allem.`,
-      `Ich würde mich eindeutig für ${value} entscheiden, sieht mega stimmig aus.`,
-      `Ganz klar ${value}, genau mein Geschmack!`,
-    ];
+    const { value, fromProfile } = pickAnswer(profile.styleAndColors);
+    const rawBodies = fromProfile
+      ? [
+          `Mir gefällt am besten ${value} — das passt einfach zu allem.`,
+          `Ich würde mich eindeutig für ${value} entscheiden, sieht mega stimmig aus.`,
+          `Ganz klar ${value}, genau mein Geschmack!`,
+        ]
+      : [
+          'Mir gefallen schlichte Naturtöne am besten — passt einfach zu allem.',
+          'Ich würde mich für klassisches Schwarz entscheiden, sieht mega zeitlos aus.',
+          'Ganz klar warmes Beige/Sand, genau mein Geschmack!',
+        ];
     return {
       commentBodies: rawBodies.map((b, i) => decorateComment(b, profile.tone, profile.emojiLevel, i)),
       profileMatchNote: fromProfile
         ? `Aus deinem Steckbrief (Stil & Farben: ${value}) übernommen.`
-        : 'Kein Stil im Steckbrief — stimmige Standard-Antwort erstellt.',
+        : 'Steckbrief leer — 3 passende Stil-Antworten automatisch ausgedacht.',
     };
   }
 
@@ -271,8 +330,8 @@ function buildQuestionComments(
     return {
       commentBodies: rawBodies.map((b, i) => decorateComment(b, profile.tone, profile.emojiLevel, i)),
       profileMatchNote: noteHint
-        ? 'Steckbrief berücksichtigt (bei offenen Detailfragen kurz oben prüfen).'
-        : 'Hinweis: Bei konkreten Fragen im Screenshot liefert ein Gemini API-Key noch präzisere Antworten.',
+        ? 'Steckbrief berücksichtigt (bei konkreten Detailfragen kurz oben prüfen).'
+        : 'Hinweis: Bei Rätseln oder konkreten Fragen aus Screenshots liefert Gemini die exakte Lösung.',
     };
   }
 
@@ -391,7 +450,7 @@ export function analyzeLocallyFallback(params: {
   const dmShareCount = requiresDmShare ? (dmMatch ? parseWordOrDigit(dmMatch[1]) : 1) : 0;
 
   const { question, topic } = detectQuestionTopic(text);
-  const { commentBodies, profileMatchNote } = buildQuestionComments(topic, profile, customHint);
+  const { commentBodies, profileMatchNote } = buildQuestionComments(topic, profile, text, customHint);
 
   const tasks: GiveawayTask[] = [];
   if (requiresFollow) {

@@ -93,10 +93,17 @@ DEINE AUFGABEN:
    - Wenn kein Datum erkennbar ist -> "unknown".
 3. Extrahiere alle Teilnahmebedingungen als konkrete Aufgaben (follow, like, save, comment, story, dm_share, extra). Markiere Extralos-Bedingungen (z. B. "Extralos: Story teilen") mit "optional": true.
 4. Bestimme "tagCount": wie viele Freunde man in den Kommentaren markieren muss (0 wenn keine Freunde verlangt werden). Bestimme "requiresDmShare" und "dmShareCount" (wenn per DM/Nachricht an Freunde gesendet werden soll).
-5. FRAGEN & KOMMENTAR-ANTWORTEN (SEHR WICHTIG!):
-   - Erkenne, ob im Kommentar eine Frage beantwortet oder eine Auswahl getroffen werden muss (z. B. "Was isst du am liebsten?", "Wohin würdest du reisen?", "Welches Produkt gefällt dir besser: A oder B?", "Verrate uns deinen Lieblingsfilm").
-   - Beantworte diese Frage authentisch, natürlich und menschlich auf Deutsch mithilfe des Steckbriefs!
-   - Wenn der Steckbrief zur konkreten Frage (z. B. Lieblingsfilm oder Auswahl A vs. B im Bild) nichts enthält, wähle anhand des Bildes/Kontexts eine realistische, sympathische Antwort und erkläre das kurz in "profileMatchNote".
+5. FRAGEN, RÄTSEL, AKTIEN & KOMMENTAR-ANTWORTEN (SEHR WICHTIG!):
+   - Erkenne, ob im Kommentar eine Frage beantwortet, ein Rätsel gelöst, eine Aktie/ein Unternehmen genannt oder eine Auswahl getroffen werden muss.
+   - RÄTSEL, WISSENSFRAGEN & AKTIEN/UNTERNEHMEN (z. B. Trade Republic, Marken, Adventskalender):
+     * Prüfe genau, ob ein bestimmtes Unternehmen, eine Aktie, Marke, Zahl oder ein Emoji-Rätsel gesucht wird („Welches Unternehmen suchen wir?“, „Welche Aktie passt zum Text?“).
+     * Gibt es aus den Hinweisen eine eindeutige richtige Lösung, löse sie sachlich korrekt und nenne genau dieses Unternehmen / diese Aktie / diese Lösung in allen 3 Kommentar-Vorschlägen (leicht unterschiedlich formuliert).
+     * Wird offen nach einer passenden Aktie oder Firma zu einem Thema im Text gefragt (z. B. Kaffee, Weihnachten, KI, Gaming), wähle 3 verschiedene, real börsennotierte und bekannte Unternehmen/Aktien (z. B. NVIDIA, Starbucks, Apple, LVMH, Coca-Cola, Nintendo — passend zum Text!).
+     * Verlangt der Post ein bestimmtes Format (z. B. „Kommentiere nur den Namen“ oder „nur ein Emoji“), halte dich exakt daran.
+   - PERSÖNLICHE FRAGEN & LEERER STECKBRIEF (Steckbrief ist komplett optional!):
+     * Nutze den Steckbrief, wenn er ausgefüllt ist und zur Frage passt.
+     * Ist der Steckbrief leer oder enthält nichts zur konkreten Frage (z. B. Lieblingsessen, Urlaub, Film, Lieblingsprodukt), DENKE DIR SELBST sofort 3 konkrete, abwechslungsreiche und sympathische deutsche Antworten aus (z. B. Variante 1: Pizza, Variante 2: Pasta, Variante 3: Tiramisu) — niemals Platzhalter wie [Lieblingsessen] oder [Aktie] schreiben und niemals bemängeln, dass der Steckbrief leer ist!
+   - Schreibe in "profileMatchNote" kurz die Herleitung (z. B. „Rätsel gelöst: NVIDIA“, „Passende Aktien zum Post-Thema gewählt“ oder „Passend zum Post ausgedacht (Steckbrief leer)“).
    - Wenn ein "customHint" (Wunsch-Stichwort des Nutzers) angegeben ist, baue dieses Stichwort verbindlich in alle 3 Kommentar-Vorschläge ein.
    - WICHTIG: Schreibe in "commentBodies" KEINE @Accountnamen und KEINE @Platzhalter! Die echten @Freunde werden von unserer App deterministisch angehängt.
    - Formuliere 3 abwechslungsreiche, lockere, echte Kommentare (keine steifen Bot-Floskeln wie "Ich möchte gerne gewinnen!").
@@ -146,13 +153,21 @@ function buildUserPrompt(params: {
     normal: '2–3 passende Emojis',
   };
 
+  const hasAnyProfileInfo = Boolean(
+    profile.favoriteFood.trim() ||
+      profile.travelDestinations.trim() ||
+      profile.hobbies.trim() ||
+      profile.styleAndColors.trim() ||
+      profile.aboutMeNotes.trim(),
+  );
+
   return `Aktuelles Datum & Uhrzeit (Europe/Berlin): ${dateCtx.german} (ISO: ${dateCtx.iso})
 
-PERSÖNLICHER STECKBRIEF DES NUTZERS:
-- Lieblingsessen & Drinks: ${profile.favoriteFood || '(nicht ausgefüllt)'}
-- Bevorzugte Reiseziele: ${profile.travelDestinations || '(nicht ausgefüllt)'}
-- Hobbys & Interessen: ${profile.hobbies || '(nicht ausgefüllt)'}
-- Stil & Lieblingsfarben: ${profile.styleAndColors || '(nicht ausgefüllt)'}
+PERSÖNLICHER STECKBRIEF DES NUTZERS${hasAnyProfileInfo ? '' : ' (leer — denke dir automatisch passende, natürliche und konkrete Antworten zum Post aus!)'}:
+- Lieblingsessen & Drinks: ${profile.favoriteFood || '(nicht ausgefüllt — bei Bedarf selbst was Passendes ausdenken)'}
+- Bevorzugte Reiseziele: ${profile.travelDestinations || '(nicht ausgefüllt — bei Bedarf selbst was Passendes ausdenken)'}
+- Hobbys & Interessen: ${profile.hobbies || '(nicht ausgefüllt — bei Bedarf selbst was Passendes ausdenken)'}
+- Stil & Lieblingsfarben: ${profile.styleAndColors || '(nicht ausgefüllt — bei Bedarf selbst was Passendes ausdenken)'}
 - Weitere Infos: ${profile.aboutMeNotes || '(nicht ausgefüllt)'}
 - Gewünschter Tonfall: ${toneLabels[profile.tone]}
 - Emoji-Stil: ${emojiLabels[profile.emojiLevel]}
